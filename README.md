@@ -1,4 +1,4 @@
-# Luma 1.4.0
+# Luma 1.4.1
 
 Desktop notch untuk Windows, dibangun ulang memakai **Rust dan API Windows native** berdasarkan analisis MCP REA + Ghidra terhadap aplikasi referensi. Nama, ikon, dan ilustrasi kini memakai identitas **Luma**. Source utama ada di `src/native`; runtime aplikasi tidak memakai WPF, .NET, Electron, atau WebView.
 
@@ -35,7 +35,7 @@ Angka pengukuran build final, metode, interval frame, dan perbandingan dengan bi
 Aktif secara default; matikan **Context-aware clipboard, microphone, downloads and games** di Luma Settings bila tidak diperlukan.
 
 - **Copy:** preview teks/link atau thumbnail gambar, klik untuk membuka riwayat. Hanya copy baru yang diizinkan monitor clipboard; replay dari Luma tidak memunculkan preview berulang. Preview tidak mengganggu editor atau rekaman.
-- **Meeting/mikrofon:** saat sesi input audio aktif, kartu menampilkan aplikasi dan tombol mute/unmute **perangkat input tersebut**. Aplikasi meeting yang dikenali diberi label meeting; browser/recorder lain memakai “Microphone in use”. Ini kontrol mute perangkat Windows, sehingga mute internal Teams/Zoom bisa tetap aktif. Luma hanya membaca metadata sesi dan status mute, tidak merekam sampel audio.
+- **Meeting/mikrofon:** saat sesi input audio aktif, kartu muncul sekali selama sekitar empat detik lalu kembali ke notch kecil. Pembaruan status mute tidak memperpanjang atau memunculkannya kembali. Hover notch untuk membuka kontrol, keluar dari hover untuk segera menutup; indikator kecil menunjukkan mic aktif/muted pada notch biasa. Kartu menampilkan aplikasi dan tombol mute/unmute **perangkat input tersebut**. Aplikasi meeting yang dikenali diberi label meeting; browser/recorder lain memakai “Microphone in use”. Ini kontrol mute perangkat Windows, sehingga mute internal Teams/Zoom bisa tetap aktif. Luma hanya membaca metadata sesi dan status mute, tidak merekam sampel audio.
 - **Download:** memantau metadata file `.crdownload`, `.part`, dan `.download` di folder **Downloads Windows** (tanpa subfolder). Menampilkan byte yang telah masuk dan indikator aktivitas; total/persentase tidak ditebak. File lama saat startup tetap diam hingga berubah, unduhan yang berhenti bertambah diberi status waiting, dan rename ke file hasil menampilkan selesai. Download dengan tujuan lain atau aplikasi tanpa file sementara tersebut belum terdeteksi.
 - **Game:** proses game umum, lokasi Steam, kelas Unity/Unreal, dan status D3D fullscreen Windows memicu notch garis minimal. Hover tetap membuka notch; popup ditahan selama mode game. Deteksi bersifat heuristik, bukan daftar lengkap semua game. Pergantian otomatis tidak mengubah pilihan minimal manual. Indikator rekaman tetap diprioritaskan.
 

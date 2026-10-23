@@ -1,8 +1,8 @@
 [Setup]
 AppId={{2F0517F5-0C8E-47DD-AC12-FF1EA80C36A8}
 AppName=Luma
-AppVersion=1.4.0
-AppVerName=Luma 1.4.0
+AppVersion=1.4.1
+AppVerName=Luma 1.4.1
 AppPublisher=Luma Desktop
 AppComments=Native desktop companion built with Rust
 DefaultDirName={localappdata}\Programs\Luma

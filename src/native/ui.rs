@@ -207,7 +207,14 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
     }
     if !a.expanded || a.open_anim.is_some_and(|m| m.closing && w < 200.0) {
         if !a.compact() && !a.capture.recording() {
-            if a.media.playing {
+            if let Some(mic) = a
+                .context
+                .microphone
+                .as_ref()
+                .filter(|_| a.state.context_aware)
+            {
+                r.ellipse(w - 23.0, 12.0, 6.0, 6.0, if mic.muted { RED } else { MINT });
+            } else if a.media.playing {
                 for i in 0..5 {
                     r.round_rect(
                         122.0 + i as f32 * 3.5,

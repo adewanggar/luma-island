@@ -34,6 +34,24 @@ pub struct Snapshot {
     pub finished: Option<String>,
     pub error: String,
 }
+#[derive(Default)]
+pub struct MicrophoneNotice {
+    session: Option<(String, String)>,
+    pub until: Option<Instant>,
+}
+impl MicrophoneNotice {
+    pub fn show(&mut self, mic: Option<&Microphone>, hover: bool, now: Instant) -> bool {
+        let session = mic.map(|m| (m.id.clone(), m.app.clone()));
+        if session != self.session {
+            self.until = session.as_ref().map(|_| now + Duration::from_secs(4));
+            self.session = session;
+        }
+        self.session.is_some() && (hover || self.until.is_some_and(|until| now < until))
+    }
+    pub fn dismiss(&mut self) {
+        self.until = None;
+    }
+}
 pub enum Command {
     Enable(bool),
     Mute(String, bool),
@@ -382,6 +400,44 @@ pub fn meeting_app(app: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn microphone_notice_does_not_renew_for_polling_or_mute_changes() {
+        let mut notice = MicrophoneNotice::default();
+        let now = Instant::now();
+        let mut mic = Microphone {
+            id: "input".into(),
+            app: "Zoom".into(),
+            muted: true,
+        };
+        assert!(notice.show(Some(&mic), false, now));
+        let deadline = notice.until;
+        for second in 1..4 {
+            mic.muted = !mic.muted;
+            assert!(notice.show(Some(&mic), false, now + Duration::from_secs(second)));
+            assert_eq!(notice.until, deadline);
+        }
+        for second in [4, 8, 60, 3600] {
+            assert!(!notice.show(Some(&mic), false, now + Duration::from_secs(second)));
+        }
+        assert!(notice.show(Some(&mic), true, now + Duration::from_secs(3601)));
+        assert!(!notice.show(Some(&mic), false, now + Duration::from_secs(3602)));
+    }
+    #[test]
+    fn microphone_leave_stays_dismissed_until_hover_or_a_new_session() {
+        let mut notice = MicrophoneNotice::default();
+        let now = Instant::now();
+        let mic = Microphone {
+            id: "input".into(),
+            app: "Zoom".into(),
+            muted: false,
+        };
+        assert!(notice.show(Some(&mic), false, now));
+        notice.dismiss();
+        assert!(!notice.show(Some(&mic), false, now + Duration::from_millis(100)));
+        assert!(notice.show(Some(&mic), true, now + Duration::from_secs(1)));
+        assert!(!notice.show(None, false, now + Duration::from_secs(2)));
+        assert!(notice.show(Some(&mic), false, now + Duration::from_secs(3)));
+    }
     #[test]
     fn temp_names_and_meeting_labels() {
         assert!(temporary("Test.CRDOWNLOAD"));

@@ -180,6 +180,47 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
             .as_ref()
             .unwrap()
             .save_png(&root.join("screenshots/context-microphone-muted.png"))?;
+        let original_deadline = a.microphone_notice.until;
+        for _ in 0..20 {
+            a.reconcile_context();
+            assert_eq!(a.microphone_notice.until, original_deadline);
+        }
+        a.microphone_notice.until = Some(Instant::now() - Duration::from_secs(1));
+        a.reconcile_context();
+        assert!(a.open_anim.unwrap().closing);
+        a.open_anim.as_mut().unwrap().start = Instant::now() - Duration::from_millis(400);
+        a.animation_tick();
+        assert!(a.peek.is_none() && !a.expanded && !a.frame_clock.active());
+        for _ in 0..20 {
+            a.context.microphone.as_mut().unwrap().muted =
+                !a.context.microphone.as_ref().unwrap().muted;
+            a.reconcile_context();
+            assert!(a.peek.is_none());
+        }
+        a.draw();
+        assert_eq!((a.window_width, a.window_height), a.closed_size());
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join("screenshots/context-microphone-collapsed.png"))?;
+        a.hover = true;
+        a.reconcile_context();
+        assert_eq!(a.peek.as_ref().unwrap().kind, PeekKind::Microphone);
+        a.open_anim.as_mut().unwrap().start = Instant::now() - Duration::from_millis(400);
+        a.animation_tick();
+        a.peek.as_mut().unwrap().until = Instant::now() - Duration::from_secs(1);
+        a.reconcile_context();
+        assert!(a.peek.as_ref().unwrap().until > Instant::now());
+        assert!(a.hits.iter().any(|h| h.action == Action::ContextMute));
+        a.hover = false;
+        a.closing = Some(Instant::now() - Duration::from_millis(100));
+        a.animation_tick();
+        assert!(a.open_anim.unwrap().closing);
+        a.open_anim.as_mut().unwrap().start = Instant::now() - Duration::from_millis(400);
+        a.animation_tick();
+        a.reconcile_context();
+        assert!(a.peek.is_none() && !a.frame_clock.active());
+        results.push("PASS Zoom mic card expires once, stays closed through mute refreshes, reopens on hover and closes promptly on leave".into());
         a.context.microphone = None;
         a.context.download = Some(context::Download {
             name: "example.zip".into(),

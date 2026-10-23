@@ -214,6 +214,7 @@ pub struct App {
     pub context_worker: Option<context::Worker>,
     pub context: context::Snapshot,
     pub context_status: String,
+    pub microphone_notice: context::MicrophoneNotice,
     pub context_started: Instant,
     pub foreground_enabled: bool,
     pub last_foreground: HWND,
@@ -289,6 +290,7 @@ impl App {
             context_worker: None,
             context: context::Snapshot::default(),
             context_status: String::new(),
+            microphone_notice: context::MicrophoneNotice::default(),
             context_started: Instant::now(),
             foreground_enabled: !preview
                 && std::env::var("LUMA_TEST_FOREGROUND")
@@ -441,6 +443,7 @@ impl App {
         }
     }
     pub unsafe fn open(&mut self) {
+        self.microphone_notice.dismiss();
         self.eyes.update(false, Instant::now());
         self.closing = None;
         if !self.expanded || self.open_anim.is_some_and(|m| m.closing) {
@@ -966,6 +969,15 @@ impl App {
         self.draw();
     }
     pub unsafe fn reconcile_context(&mut self) {
+        let show_microphone = self.microphone_notice.show(
+            if self.state.context_aware {
+                self.context.microphone.as_ref()
+            } else {
+                None
+            },
+            self.hover,
+            Instant::now(),
+        );
         if !self.state.context_aware
             || self.game_active
             || self.capture.recording()
@@ -990,7 +1002,7 @@ impl App {
         {
             return;
         }
-        if let Some(mic) = self.context.microphone.clone() {
+        if let Some(mic) = self.context.microphone.clone().filter(|_| show_microphone) {
             let subtitle = if self.context_status.is_empty() {
                 format!(
                     "{} · device mic {}",
@@ -1009,6 +1021,17 @@ impl App {
                 },
                 subtitle,
             );
+            if let Some(p) = self
+                .peek
+                .as_mut()
+                .filter(|p| p.kind == PeekKind::Microphone)
+            {
+                p.until = if self.hover {
+                    Instant::now() + Duration::from_secs(3)
+                } else {
+                    self.microphone_notice.until.unwrap_or_else(Instant::now)
+                };
+            }
         } else if let Some(download) = self.context.download.clone() {
             self.context_card(
                 PeekKind::Download,
@@ -1059,10 +1082,13 @@ impl App {
                 }
             }
             self.reconcile_context();
+            // Refresh the small indicator even while the meeting card is dismissed.
+            self.draw();
         }
     }
     fn eyes_eligible(&self) -> bool {
         self.state.mascot
+            && (!self.state.context_aware || self.context.microphone.is_none())
             && !self.expanded
             && !self.hover
             && self.peek.is_none()
@@ -1226,7 +1252,16 @@ impl App {
             .is_some_and(|t| t.elapsed() >= motion::LEAVE_DELAY)
             && !self.hover
         {
-            self.collapse();
+            if self
+                .peek
+                .as_ref()
+                .is_some_and(|p| p.kind == PeekKind::Microphone)
+            {
+                self.microphone_notice.dismiss();
+                self.dismiss_peek();
+            } else {
+                self.collapse();
+            }
         }
         let mut active = self.eyes.update(self.eyes_eligible(), Instant::now());
         active |= self
@@ -1334,7 +1369,7 @@ impl App {
                 self.draw();
             }
             103 => {
-                MessageBoxW(self.hwnd,wide("Luma 1.4.0\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
+                MessageBoxW(self.hwnd,wide("Luma 1.4.1\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
             }
             104 => {
                 PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
@@ -1568,6 +1603,15 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                         TrackMouseEvent(&mut track);
                     }
                     a.hover = true;
+                    if !a.expanded
+                        && a.state.context_aware
+                        && a.context.microphone.is_some()
+                        && a.peek
+                            .as_ref()
+                            .is_none_or(|p| p.kind == PeekKind::Microphone)
+                    {
+                        a.reconcile_context();
+                    }
                     if !a.peek.as_ref().is_some_and(|p| p.kind != PeekKind::Normal) {
                         a.open();
                     }

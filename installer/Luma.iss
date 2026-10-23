@@ -1,8 +1,8 @@
 [Setup]
 AppId={{2F0517F5-0C8E-47DD-AC12-FF1EA80C36A8}
 AppName=Luma
-AppVersion=1.3.5
-AppVerName=Luma 1.3.5
+AppVersion=1.3.6
+AppVerName=Luma 1.3.6
 AppPublisher=Luma Desktop
 AppComments=Native desktop companion built with Rust
 DefaultDirName={localappdata}\Programs\Luma
@@ -46,6 +46,7 @@ Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\Luma"; Filename: "{app}\Luma.exe"
+Name: "{autoprograms}\Luma Settings"; Filename: "{app}\Luma.exe"; Parameters: "--settings"; Comment: "Configure Luma"
 Name: "{autodesktop}\Luma"; Filename: "{app}\Luma.exe"; Tasks: desktop
 
 [Registry]

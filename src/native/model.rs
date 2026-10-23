@@ -39,6 +39,8 @@ pub struct WaterEntry {
 #[serde(default, rename_all = "PascalCase")]
 pub struct State {
     pub mascot: bool,
+    pub network_notifications: bool,
+    pub device_notifications: bool,
     pub minimal: bool,
     pub bottle_ml: u32,
     pub goal_ml: u32,
@@ -54,6 +56,8 @@ impl Default for State {
     fn default() -> Self {
         Self {
             mascot: true,
+            network_notifications: true,
+            device_notifications: true,
             minimal: false,
             bottle_ml: 500,
             goal_ml: 2000,

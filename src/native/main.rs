@@ -14,6 +14,7 @@ mod model;
 mod motion;
 mod network;
 mod pixels;
+mod settings;
 mod todo;
 mod ui;
 use chrono::{Local, Timelike};
@@ -48,6 +49,7 @@ pub const WM_CAPTURE_READY: u32 = WM_APP + 6;
 pub const WM_CAPTURE_SELECTION: u32 = WM_APP + 7;
 pub const WM_FOREGROUND_CHANGED: u32 = WM_APP + 8;
 pub const PAGE_COUNT: usize = 7;
+pub const WM_SETTINGS: u32 = WM_APP + 9;
 const BRIGHTNESS_GUID: windows_sys::core::GUID =
     windows_sys::core::GUID::from_u128(0x8ffee2c6_2d01_46be_adb9_398addc5b4ff);
 #[link(name = "iphlpapi")]
@@ -384,6 +386,9 @@ impl App {
             }
             network::Update::Changed(connected) => {
                 KillTimer(self.hwnd, 4);
+                if !self.state.network_notifications {
+                    return;
+                }
                 self.show_peek(
                     "Network",
                     if connected {
@@ -1020,6 +1025,8 @@ impl App {
     pub unsafe fn menu(&mut self) {
         self.closing = None;
         let menu = CreatePopupMenu();
+        AppendMenuW(menu, MF_STRING, 108, wide("Settings").as_ptr());
+        AppendMenuW(menu, MF_SEPARATOR, 0, null());
         AppendMenuW(
             menu,
             MF_STRING | if startup() { MF_CHECKED } else { 0 },
@@ -1065,6 +1072,7 @@ impl App {
         );
         DestroyMenu(menu);
         match selected {
+            108 => settings::open(self),
             100 => set_startup(!startup()),
             101 => {
                 self.state.mascot = !self.state.mascot;
@@ -1079,7 +1087,7 @@ impl App {
                 self.draw();
             }
             103 => {
-                MessageBoxW(self.hwnd,wide("Luma 1.3.2\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
+                MessageBoxW(self.hwnd,wide("Luma 1.3.6\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
             }
             104 => {
                 PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
@@ -1235,6 +1243,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
             | WM_DROPFILES
             | WM_DROP_LIST
             | WM_NETWORK
+            | WM_SETTINGS
             | WM_DEVICECHANGE
             | WM_POWERBROADCAST
             | WM_CLIPBOARD_READY
@@ -1276,7 +1285,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                 if w == 5 {
                     KillTimer(hwnd, 5);
                     if let Some(message) = a.devices.flush() {
-                        a.show_peek("Devices", message, MINT, false);
+                        if a.state.device_notifications {
+                            a.show_peek("Devices", message, MINT, false);
+                        }
                     }
                 } else if w == 4 {
                     a.sample_network();
@@ -1545,6 +1556,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                     SetTimer(hwnd, 5, 900, None);
                 }
             }
+            WM_SETTINGS => settings::open(a),
             WM_NETWORK => {
                 if a.network.event() {
                     SetTimer(hwnd, 4, 350, None);
@@ -1632,8 +1644,38 @@ unsafe fn run() -> Result<(), String> {
     } else {
         "Luma.SingleInstance".into()
     };
-    let mutex = CreateMutexW(null(), 0, wide(mutex_name).as_ptr());
+    let settings_requested = args.iter().any(|s| s == "--settings");
+    let instance_property = wide(format!("Luma.Instance.{mutex_name}"));
+    let mutex = CreateMutexW(null(), 0, wide(&mutex_name).as_ptr());
     if GetLastError() == ERROR_ALREADY_EXISTS {
+        if settings_requested {
+            for _ in 0..40 {
+                let mut existing = null_mut();
+                loop {
+                    existing = FindWindowExW(
+                        null_mut(),
+                        existing,
+                        wide("Luma.Native.Notch").as_ptr(),
+                        null(),
+                    );
+                    if existing.is_null() {
+                        break;
+                    }
+                    if !GetPropW(existing, instance_property.as_ptr()).is_null() {
+                        let mut pid = 0;
+                        GetWindowThreadProcessId(existing, &mut pid);
+                        AllowSetForegroundWindow(pid);
+                        PostMessageW(existing, WM_SETTINGS, 0, 0);
+                        if !mutex.is_null() {
+                            CloseHandle(mutex);
+                        }
+                        return Ok(());
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            return Err("Luma is starting. Please try opening Settings again.".into());
+        }
         if !mutex.is_null() {
             CloseHandle(mutex);
         }
@@ -1669,6 +1711,7 @@ unsafe fn run() -> Result<(), String> {
     if hwnd.is_null() {
         return Err(std::io::Error::last_os_error().to_string());
     }
+    SetPropW(hwnd, instance_property.as_ptr(), 1usize as HANDLE);
     let mut app = App::new(hwnd, scale, preview)?;
     app.draw();
     app.refresh_foreground(GetForegroundWindow());
@@ -1701,6 +1744,9 @@ unsafe fn run() -> Result<(), String> {
     NotifyIpInterfaceChange(0, Some(network_changed), hwnd, 0, &mut network_notification);
     ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     SetTimer(hwnd, 1, 1000, None);
+    if settings_requested {
+        PostMessageW(hwnd, WM_SETTINGS, 0, 0);
+    }
     let mut msg: MSG = std::mem::zeroed();
     'pump: loop {
         let ready = MsgWaitForMultipleObjectsEx(

@@ -344,6 +344,16 @@ impl History {
         self.save();
         self.cleanup();
     }
+    pub fn configure(&mut self, enabled: bool, retention: u32) -> bool {
+        self.index.enabled = enabled;
+        self.index.retention_hours = if RETENTION.contains(&retention) {
+            retention
+        } else {
+            168
+        };
+        self.prune();
+        self.save()
+    }
     pub fn retention(&mut self) {
         let i = RETENTION
             .iter()

@@ -20,3 +20,5 @@ analysis/rebuilt-*/
 !/analysis/native_browser_probe.py
 !/analysis/probe_motion.py
 !/analysis/benchmark_native.py
+
+!/analysis/native_settings_probe.py

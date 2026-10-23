@@ -74,6 +74,7 @@ extern "system" {
     fn GdipDeleteFont(font: Gp) -> i32;
     fn GdipCreateStringFormat(flags: i32, language: u16, format: *mut Gp) -> i32;
     fn GdipSetStringFormatTrimming(format: Gp, trimming: i32) -> i32;
+    fn GdipSetStringFormatAlign(format: Gp, align: i32) -> i32;
     fn GdipDeleteStringFormat(format: Gp) -> i32;
     fn GdipDrawString(
         g: Gp,
@@ -394,6 +395,20 @@ impl Renderer {
             null_mut(),
         );
         (bounds.w - size / 3.0).max(0.0)
+    }
+    pub unsafe fn centered_text(
+        &mut self,
+        text: &str,
+        center_x: f32,
+        y: f32,
+        width: f32,
+        size: f32,
+        bold: bool,
+        color: u32,
+    ) {
+        GdipSetStringFormatAlign(self.format, 1);
+        self.text(text, center_x - width / 2.0, y, width, size, bold, color);
+        GdipSetStringFormatAlign(self.format, 0);
     }
     pub unsafe fn text(
         &mut self,

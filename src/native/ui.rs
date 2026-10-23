@@ -283,6 +283,8 @@ unsafe fn shared_header(a: &App, r: &mut Renderer, width: f32) {
         }
     }
     let now = Local::now();
+    let clock = now.format("%H:%M").to_string();
+    let clock_width = r.text_width(&clock, pose.font, true);
     if pose.progress > 0.03 {
         let days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
         let months = [
@@ -300,7 +302,7 @@ unsafe fn shared_header(a: &App, r: &mut Renderer, width: f32) {
         r.clip(
             pose.battery_x + 17.0,
             pose.y - 10.0,
-            (pose.clock_x - pose.battery_x - 25.0).max(0.0),
+            (pose.clock_center_x - clock_width / 2.0 - pose.battery_x - 25.0).max(0.0),
             23.0,
         );
         r.text(
@@ -314,9 +316,9 @@ unsafe fn shared_header(a: &App, r: &mut Renderer, width: f32) {
         );
         r.restore(date_clip);
     }
-    r.text(
-        &now.format("%H:%M").to_string(),
-        pose.clock_x,
+    r.centered_text(
+        &clock,
+        pose.clock_center_x,
         pose.y - pose.font * 0.76,
         76.0,
         pose.font,

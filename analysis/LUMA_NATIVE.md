@@ -60,3 +60,11 @@ Bukti MCP REA + Ghidra 12.1.4 tetap tersimpan pada [laporan analisis referensi](
 ## Paket final
 
 LumaSetup.exe: 2,686,973 byte. SHA-256 `0b32a231dc95b21c91365e81e84c1b2e85716cd8fa8c20f8b17b25f9d76a125e`. Integritas archive lulus; EXE hasil ekstraksi identik dengan build yang diuji. Manifest: `dist/SHA256SUMS.txt`.
+
+## Perbaikan 1.1.2: jam di tengah notch
+
+Posisi jam tertutup kini menggunakan titik tengah notch dan alignment teks center, menggantikan offset kiri tetap. Saat membuka, titik tengah teks tetap diinterpolasi bersama header; ruang tanggal dihitung dari lebar jam yang diukur. Tampilan baterai dan animasi bounce tetap memakai mekanisme yang sama.
+
+14 unit test dan 16 pemeriksaan UI lulus pada 1.1.2. Verifikasi piksel PNG tertutup menemukan pusat glyph jam di x=320.0, sama dengan pusat notch x=320.0 (selisih 0.0 px, skala 1.0). Data lokal: `analysis/luma-clock-center-1ce7fe9baeb74d16b0c7ef68a2dacc92/center-verification.json`. Pengukuran RAM dan cadence di bagian sebelumnya berasal dari build 1.1.1.
+
+EXE 1.1.2: 870,400 byte, SHA-256 `273aff8384468e3699be243b5038031dac4c824022d9bd971ef31fe2533f40da`.

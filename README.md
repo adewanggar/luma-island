@@ -1,4 +1,4 @@
-# Luma 1.1.1
+# Luma 1.1.2
 
 Desktop notch untuk Windows, dibangun ulang memakai **Rust dan API Windows native** berdasarkan analisis MCP REA + Ghidra terhadap aplikasi referensi. Nama, ikon, dan ilustrasi kini memakai identitas **Luma**. Source utama ada di `src/native`; runtime aplikasi tidak memakai WPF, .NET, Electron, atau WebView.
 
@@ -17,7 +17,7 @@ Hover notch di tengah atas layar untuk membuka. Gunakan panah, titik halaman, ro
 - Penjadwalan animasi memakai high-resolution waitable timer pada 60 Hz, dengan deadline berikutnya dihitung dari waktu target. Tidak menambah antrean frame saat terlambat.
 - Buka 380 ms dan tutup 300 ms, memakai overshoot kecil sekitar 3% lalu kembali ke ukuran akhir. Arah dapat dibalik saat penutupan berlangsung tanpa meloncat ke ukuran penuh.
 - Kursor keluar selama 90 ms memulai penutupan pada frame berikutnya. Pengingat dan editor tetap dapat berinteraksi normal.
-- Ikon baterai/charging dan jam memakai satu header yang tetap hadir. Posisi, radius ikon dan ukuran jam mengikuti lebar notch secara kontinu; tanggal muncul di ruang yang terbuka tanpa menimpa jam.
+- Ikon baterai/charging dan jam memakai satu header yang tetap hadir. Jam berada tepat di tengah notch saat tertutup. Posisi, radius ikon dan ukuran jam mengikuti lebar notch secara kontinu; tanggal muncul di ruang yang terbuka tanpa menimpa jam.
 - Geser halaman 340 ms, dengan ease-out, clipping, dan antrean tujuan terakhir saat input cepat. Header, panah dan indikator tetap diam.
 - Timer frame dibatalkan ketika animasi selesai. Jam dan pengingat diperiksa sekali per detik; gambar tidak digambar ulang untuk setiap perubahan timeline media yang tidak mengubah tampilan.
 - Sampul media didekode ke cache maksimum 256 px; byte sampul berbagi kepemilikan tanpa salinan setiap pembaruan.

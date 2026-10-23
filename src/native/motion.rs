@@ -7,7 +7,7 @@ pub const LEAVE_DELAY: Duration = Duration::from_millis(90);
 pub struct HeaderPose {
     pub progress: f32,
     pub battery_x: f32,
-    pub clock_x: f32,
+    pub clock_center_x: f32,
     pub y: f32,
     pub radius: f32,
     pub font: f32,
@@ -18,12 +18,12 @@ pub fn header_pose(width: f32, minimal: bool, lyrics: bool) -> HeaderPose {
     let p = ((width - closed) / (expanded - closed)).clamp(-0.05, 1.05);
     let start_battery = 265.0;
     let end_battery = (640.0 - expanded) / 2.0 + 146.0;
-    let start_clock = 288.0;
-    let end_clock = (640.0 - expanded) / 2.0 + 264.0;
+    let start_clock = 640.0 / 2.0;
+    let end_clock = (640.0 - expanded) / 2.0 + 288.0;
     HeaderPose {
         progress: p,
         battery_x: start_battery + (end_battery - start_battery) * p,
-        clock_x: start_clock + (end_clock - start_clock) * p,
+        clock_center_x: start_clock + (end_clock - start_clock) * p,
         y: 15.0 + 3.0 * p,
         radius: 6.0 + p,
         font: 14.0 + 1.5 * p,
@@ -170,14 +170,18 @@ mod tests {
         let closed = header_pose(150.0, false, false);
         let expanded = header_pose(420.0, false, false);
         assert_eq!(closed.battery_x, 265.0);
+        assert_eq!(closed.clock_center_x, 320.0);
         assert_eq!(expanded.battery_x, 256.0);
         assert!(expanded.font > closed.font && expanded.radius > closed.radius);
         let half = header_pose(285.0, false, false);
-        assert!((half.clock_x - (closed.clock_x + expanded.clock_x) / 2.0).abs() < 0.001);
+        assert!(
+            (half.clock_center_x - (closed.clock_center_x + expanded.clock_center_x) / 2.0).abs()
+                < 0.001
+        );
         for i in 1..=100 {
             let previous = header_pose(150.0 + 270.0 * (i - 1) as f32 / 100.0, false, false);
             let next = header_pose(150.0 + 270.0 * i as f32 / 100.0, false, false);
-            assert!((next.clock_x - previous.clock_x).abs() < 1.0);
+            assert!((next.clock_center_x - previous.clock_center_x).abs() < 1.0);
         }
     }
 }

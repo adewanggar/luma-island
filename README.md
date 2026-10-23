@@ -1,4 +1,4 @@
-# Luma 1.3.4
+# Luma 1.3.5
 
 Desktop notch untuk Windows, dibangun ulang memakai **Rust dan API Windows native** berdasarkan analisis MCP REA + Ghidra terhadap aplikasi referensi. Nama, ikon, dan ilustrasi kini memakai identitas **Luma**. Source utama ada di `src/native`; runtime aplikasi tidak memakai WPF, .NET, Electron, atau WebView.
 
@@ -31,6 +31,8 @@ Tampilan 1.2.0 memakai satu permukaan hitam tanpa kartu besar: informasi musik s
 Angka pengukuran build final, metode, interval frame, dan perbandingan dengan binary asli tersedia di [laporan native](analysis/LUMA_NATIVE.md). Pengukuran frame adalah waktu pengiriman render ke Windows, bukan jaminan setiap frame tampil di monitor dalam semua kondisi.
 
 ## Fitur
+
+- Idle mascot: dua mata oval sesekali menggantikan jam saat notch tertutup, melirik dan berkedip selama tujuh detik. Hover/notifikasi menghentikannya; nonaktifkan melalui Luma Mascot di tray. Tidak aktif pada mode garis browser atau saat merekam layar.
 
 - Notifikasi USB dan drive dipasang/dilepas di notch; drive menampilkan hurufnya. Event berulang disaring dan burst digabung selama 900 ms. Perangkat yang sudah terpasang saat startup tidak memunculkan popup. Menggunakan [notifikasi perangkat Windows](https://learn.microsoft.com/en-us/windows/win32/devio/registering-for-device-notification), tanpa polling perangkat.
 

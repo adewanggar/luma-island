@@ -6,6 +6,7 @@ mod devices;
 mod diagnostics;
 mod dialogs;
 mod dropfiles;
+mod eyes;
 mod foreground;
 mod graphics;
 mod media;
@@ -30,7 +31,7 @@ use std::{
 use windows_sys::Win32::{
     Foundation::*,
     Graphics::Gdi::*,
-    System::{LibraryLoader::*, Power::*, Registry::*, SystemInformation::*, Threading::*},
+    System::{LibraryLoader::*, Power::*, Registry::*, Threading::*},
     UI::{HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
 };
 const WM_MOUSELEAVE: u32 = 0x02a3;
@@ -192,6 +193,7 @@ pub struct App {
     pub fullscreen: bool,
     pub network: network::Monitor,
     pub devices: devices::Monitor,
+    pub eyes: eyes::Eyes,
     pub browser_active: bool,
     pub foreground_enabled: bool,
     pub last_foreground: HWND,
@@ -260,6 +262,7 @@ impl App {
             fullscreen: false,
             network: network::Monitor::new(network::snapshot()),
             devices: devices::Monitor::default(),
+            eyes: eyes::Eyes::default(),
             browser_active: false,
             foreground_enabled: !preview
                 && std::env::var("LUMA_TEST_FOREGROUND")
@@ -395,6 +398,7 @@ impl App {
         }
     }
     pub unsafe fn open(&mut self) {
+        self.eyes.update(false, Instant::now());
         self.closing = None;
         if !self.expanded || self.open_anim.is_some_and(|m| m.closing) {
             let from = self
@@ -511,6 +515,7 @@ impl App {
             .open_anim
             .map(|m| m.size())
             .unwrap_or((self.window_width, self.window_height));
+        self.eyes.update(false, Instant::now());
         self.peek = Some(Peek {
             title: title.into(),
             subtitle: subtitle.into(),
@@ -825,10 +830,28 @@ impl App {
         self.save();
         self.draw();
     }
+    fn eyes_eligible(&self) -> bool {
+        self.state.mascot
+            && !self.expanded
+            && !self.hover
+            && self.peek.is_none()
+            && self.open_anim.is_none()
+            && !self.compact()
+            && !self.fullscreen
+            && !self.capture.recording()
+            && !self.capture.busy
+            && !self.capture.selecting
+            && self.dialog.is_null()
+            && !self.synthetic_input
+    }
     pub unsafe fn tick(&mut self) {
         self.refresh_foreground(GetForegroundWindow());
         let now = Local::now();
         let mut redraw = false;
+        if self.eyes.update(self.eyes_eligible(), Instant::now()) {
+            self.animate();
+            redraw = true;
+        }
         redraw |= self.clipboard.poll() && self.page == 5 && self.expanded;
         if self.capture.recording() {
             redraw = true;
@@ -959,7 +982,7 @@ impl App {
         {
             self.collapse();
         }
-        let mut active = false;
+        let mut active = self.eyes.update(self.eyes_eligible(), Instant::now());
         self.hover_buttons
             .retain(|(_, _, to, start)| *to > 0.0 || start.elapsed() < Duration::from_millis(140));
         active |= self

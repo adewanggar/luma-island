@@ -144,3 +144,9 @@ Validation: 36 Rust tests passed, including five device tests for native volume/
 All show_peek notifications now morph from the current rendered notch size to 360×60 over 380 ms using the existing restrained bounce. Timeout retains the notification while the shape contracts over 300 ms, then clears it. Contents fade and move slightly; corners interpolate continuously through the notification height. Incoming notifications and hover take over from the current animated size. Frame timer stops after each transition.
 
 Validation: 36 unit tests, 26 UI checks (including notification entry/interruption/dismissal/hover), 16 native controls, 7 browser checks, 4 capture and 4 SMTC checks passed. Clipboard integration safely skipped to preserve the existing clipboard. Rendered notification-opening image inspected. Artifacts: analysis/luma-verification-3d5a07821d6f4964bd1cb0c47848aae1. No new presented-frame-rate claim is made.
+
+## 1.3.5 — Idle oval eyes
+
+Replaced the previous static idle eye decoration with an occasional centered pair of oval eyes that replaces the closed clock/header through a fade. First appearance follows 20 seconds of eligible closed state; each seven-second cycle looks right, left, centers, blinks and double-blinks. Subsequent gaps vary from 22–36 seconds. Hover and notifications interrupt immediately. Disabled for browser/manual compact mode, fullscreen, capture/recording and dialogs. Existing Luma Mascot preference controls the feature. Scheduling uses the existing one-second tick; the frame clock runs only during the eye cycle and stops afterward.
+
+Validation: 38 unit tests, 27 UI checks, 16 native controls, 7 browser, 4 capture and 4 SMTC checks passed. Clipboard integration safely skipped to preserve existing contents. Eye look/blink screenshots visually inspected. Artifacts: analysis/luma-verification-1398750608cf4456a177a4baa9ad92c1.

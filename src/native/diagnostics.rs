@@ -83,6 +83,39 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
         results.push(
             "PASS notification morph, interruption, animated dismissal and hover takeover".into(),
         );
+        let synthetic = a.synthetic_input;
+        a.synthetic_input = false;
+        a.state.mascot = true;
+        a.expanded = false;
+        a.open_anim = None;
+        a.hover = false;
+        a.draw();
+        assert!(a.eyes_eligible());
+        a.eyes.start = Some(Instant::now() - Duration::from_millis(1500));
+        a.animation_tick();
+        assert!(a.frame_clock.active() || a.eyes.start.is_some());
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join("screenshots/eyes-looking.png"))?;
+        a.eyes.start = Some(Instant::now() - Duration::from_millis(1900));
+        a.draw();
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join("screenshots/eyes-blink.png"))?;
+        a.open();
+        assert!(a.eyes.start.is_none());
+        a.open_anim = None;
+        a.expanded = false;
+        a.eyes.start = Some(Instant::now() - Duration::from_secs(8));
+        a.animation_tick();
+        assert!(a.eyes.start.is_none() && !a.frame_clock.active());
+        a.synthetic_input = synthetic;
+        results.push(
+            "PASS idle oval eyes look, blink, yield to hover and stop rendering after their cycle"
+                .into(),
+        );
         let sample_time = Local::now();
         for (id, kind, text, pinned) in [
             ("1111111111111111", "text", "A pinned clipboard note", true),

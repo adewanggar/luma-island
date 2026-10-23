@@ -133,17 +133,24 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
                         None,
                     );
                 }
-            } else if a.state.mascot {
-                let mut idle: LASTINPUTINFO = std::mem::zeroed();
-                idle.cbSize = std::mem::size_of::<LASTINPUTINFO>() as u32;
-                GetLastInputInfo(&mut idle);
-                if GetTickCount().wrapping_sub(idle.dwTime) > 15000 {
-                    r.ellipse(123.0, 11.0, 4.0, 7.0, MINT);
-                    r.ellipse(134.0, 11.0, 4.0, 7.0, MINT);
-                }
             }
         }
         shared_header(a, r, w);
+        if a.eyes_eligible() {
+            if let Some(pose) = a.eyes.pose() {
+                let alpha = (pose.alpha * 255.0) as u32;
+                r.round_rect(10.0, 1.0, w - 20.0, h - 2.0, 12.0, alpha << 24, None);
+                for offset in [-14.0, 14.0] {
+                    r.ellipse(
+                        w / 2.0 + offset + pose.x - 5.0,
+                        h / 2.0 - pose.height / 2.0,
+                        10.0,
+                        pose.height,
+                        (alpha << 24) | 0xc7fff2,
+                    );
+                }
+            }
+        }
         r.restore(clip);
         return;
     }

@@ -21,7 +21,11 @@ try {
     if ($Installer) {
         $compiler = Join-Path $PSScriptRoot 'tools\innosetup\tools\ISCC.exe'
         if (-not (Test-Path -LiteralPath $compiler)) { $compiler = (Get-Command ISCC.exe -ErrorAction Stop).Source }
-        & $compiler /Q (Join-Path $PSScriptRoot 'installer\Luma.iss')
+        # Build into a fresh directory so a failed resource update cannot replace the last installer.
+        $packageStage = Join-Path $PSScriptRoot ('analysis\luma-package-' + [Guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $packageStage | Out-Null
+        & $compiler /Q ("/O" + $packageStage) (Join-Path $PSScriptRoot 'installer\Luma.iss')
         if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed' }
+        Copy-Item -LiteralPath (Join-Path $packageStage 'LumaSetup.exe') -Destination (Join-Path $PSScriptRoot 'dist\LumaSetup.exe')
     }
 } finally { Pop-Location }

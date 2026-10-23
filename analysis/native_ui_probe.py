@@ -1,7 +1,7 @@
 """Exercise only the Luma process created here, through its native window messages."""
 import ctypes as c
 from ctypes import wintypes as w
-import json, os, subprocess, sys, time
+import datetime, json, os, shutil, subprocess, sys, time
 from pathlib import Path
 
 u = c.windll.user32
@@ -21,6 +21,14 @@ u.SetProcessDPIAware()
 
 app, root = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
 root.mkdir(parents=True, exist_ok=True)
+clip_root=root/'clipboard';clip_root.mkdir(exist_ok=True)
+now=datetime.datetime.now(datetime.timezone.utc)
+entries=[]
+for number,kind,pinned,age in [(1,'text',True,30),(2,'link',False,1),(3,'image',False,2)]:
+    entries.append({'Id':f'{number:016x}','Kind':kind,'Text':'Pinned fixture' if number==1 else 'https://example.com/fixture',
+        'At':(now-datetime.timedelta(minutes=age)).isoformat(),'Pinned':pinned,'Width':256 if kind=='image' else 0,'Height':256 if kind=='image' else 0})
+(clip_root/'history.json').write_text(json.dumps({'Enabled':False,'RetentionHours':168,'Entries':entries}),encoding='utf-8')
+shutil.copyfile(Path(__file__).resolve().parents[1]/'assets/luma-icon.png',clip_root/'0000000000000003.png')
 process = subprocess.Popen([str(app)], env={**os.environ, 'LUMA_DATA': str(root), 'LUMA_SYNTHETIC_INPUT': '1'}, cwd=app.parent)
 results = []
 
@@ -38,7 +46,7 @@ def find(title):
         h=matches[0] if matches else None
         owner = w.DWORD()
         u.GetWindowThreadProcessId(h, c.byref(owner))
-        if h and owner.value == process.pid and u.IsWindowVisible(h) and (title == 'Luma' or u.GetDlgItem(h, 201)):
+        if h and owner.value == process.pid and u.IsWindowVisible(h) and (title != 'Water settings — Luma' or u.GetDlgItem(h, 201)):
             time.sleep(.08)
             return h
         if process.poll() is not None:
@@ -47,11 +55,13 @@ def find(title):
     raise TimeoutError(title)
 
 def send(h, msg, wp=0, lp=0):
+    if msg in (0x200,0x2A3,0x201,0x202,0x205,0x20A,0x20E):wp|=0x40000000
     u.SendMessageW(h, msg, wp, lp)
 
 def hover():
+    send(hwnd, 0x2A3)
     send(hwnd, 0x200, 0, 320 | (15 << 16))
-    time.sleep(.46)
+    time.sleep(.55)
 
 def click(x, y):
     send(hwnd, 0x201, 1, x | (y << 16))
@@ -65,6 +75,31 @@ def page(steps):
 
 def state():
     return json.loads((root / 'state.json').read_text(encoding='utf-8'))
+
+def history():
+    return json.loads((clip_root/'history.json').read_text(encoding='utf-8'))
+
+def wait_until(check, seconds=12):
+    until=time.monotonic()+seconds
+    while time.monotonic()<until:
+        if check():return
+        if process.poll() is not None:raise RuntimeError('Test app exited unexpectedly')
+        time.sleep(.04)
+    raise TimeoutError('Native tools workflow')
+
+def captures():
+    path=root/'captures.json'
+    return json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
+
+def select_area():
+    selector=find('Luma — select capture area')
+    send(selector,0x201,1,100|(100<<16))
+    send(selector,0x200,1,420|(280<<16))
+    send(selector,0x202,0,420|(280<<16))
+
+def valid_mp4(path):
+    data=Path(path).read_bytes()
+    return len(data)>1000 and b'ftyp' in data[:64] and b'moov' in data and b'mdat' in data
 
 def set_text(dialog, field, value):
     child = u.GetDlgItem(dialog, field)
@@ -82,7 +117,7 @@ try:
     rect = w.RECT()
     u.GetWindowRect(hwnd, c.byref(rect))
     hover()
-    click(343,155)
+    click(334,155)
     time.sleep(.4)
     click(185, 107)
     assert not u.FindWindowW(None, 'Add task — Luma')
@@ -113,7 +148,7 @@ try:
     click(330, 52)
     assert state()['Todos'][-1]['DoneAt'] is not None
     results.append('PASS complete task through native notch hit testing')
-    click(315,155)
+    click(306,155)
     time.sleep(.4)
     click(264, 111)
     dialog = find('Water settings — Luma')
@@ -126,6 +161,56 @@ try:
     click(185, 111)
     assert state()['Water'][-1]['Ml'] == 450
     results.append('PASS Drink button records configured bottle size')
+    # Clipboard UI uses only seeded data. It does not read or replace the system clipboard.
+    hover();click(343,155);time.sleep(.4)
+    click(440,75)
+    assert sum(e['Pinned'] for e in history()['Entries'])==2
+    results.append('PASS clipboard row pin persists and sorts favorites')
+    click(190,141)
+    assert history()['RetentionHours']==720
+    click(275,141)
+    assert history()['Enabled'] is True
+    results.append('PASS clipboard retention and pause/resume controls persist')
+    click(475,104)
+    assert len(history()['Entries'])==2
+    click(349,141)
+    assert len(history()['Entries'])==2
+    click(440,47);click(349,141)
+    assert len(history()['Entries'])==1 and history()['Entries'][0]['Pinned']
+    results.append('PASS clipboard delete and Clear preserve pinned entries')
+    click(351,155);time.sleep(.4)
+    click(190,77)
+    selector=find('Luma — select capture area');send(selector,0x100,0x1B)
+    wait_until(lambda:u.IsWindowVisible(hwnd))
+    assert not captures().get('image')
+    results.append('PASS area selection Escape cancels without creating a capture')
+    hover();click(190,77);select_area()
+    wait_until(lambda:bool(captures().get('image')))
+    from PIL import Image
+    image_path=captures()['image']
+    assert Image.open(image_path).size==(320,180)
+    results.append('PASS native area screenshot button saves selected PNG dimensions')
+    hover();click(290,77)
+    wait_until(lambda:captures().get('image')!=image_path)
+    assert Image.open(captures()['image']).size==(u.GetSystemMetrics(78),u.GetSystemMetrics(79))
+    results.append('PASS full-screen screenshot button saves the virtual desktop')
+    hover();click(465,77);select_area()
+    wait_until(lambda:u.IsWindowVisible(hwnd));time.sleep(1.2)
+    click(430,80)
+    wait_until(lambda:bool(captures().get('video')))
+    assert valid_mp4(captures()['video'])
+    results.append('PASS record-area selection and notch Stop finalize MP4')
+    previous_video=captures()['video']
+    hover();click(465,77);select_area();wait_until(lambda:u.IsWindowVisible(hwnd));time.sleep(.45)
+    send(hwnd,0x2A3);time.sleep(.5);send(hwnd,0x312,1)
+    wait_until(lambda:captures().get('video')!=previous_video)
+    assert valid_mp4(captures()['video'])
+    results.append('PASS recording hotkey handler works with the notch collapsed')
+    previous_video=captures()['video']
+    hover();click(465,77);select_area();wait_until(lambda:u.IsWindowVisible(hwnd));time.sleep(.45)
+    send(hwnd,0x10);process.wait(8)
+    assert captures().get('video')!=previous_video and valid_mp4(captures()['video'])
+    results.append('PASS application exit finalizes an active recording')
     (root / 'native-controls-results.txt').write_text('\n'.join(results), encoding='utf-8')
     print('\n'.join(results))
 finally:

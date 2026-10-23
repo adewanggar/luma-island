@@ -1,5 +1,7 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 #![allow(non_snake_case)]
+mod capture;
+mod clipboard;
 mod diagnostics;
 mod dialogs;
 mod dropfiles;
@@ -7,6 +9,7 @@ mod graphics;
 mod media;
 mod model;
 mod motion;
+mod pixels;
 mod todo;
 mod ui;
 use chrono::{Local, Timelike};
@@ -36,6 +39,10 @@ pub const WM_MEDIA: u32 = WM_APP + 1;
 const WM_TRAY: u32 = WM_APP + 2;
 pub const WM_DROP_LIST: u32 = WM_APP + 3;
 const WM_NETWORK: u32 = WM_APP + 4;
+pub const WM_CLIPBOARD_READY: u32 = WM_APP + 5;
+pub const WM_CAPTURE_READY: u32 = WM_APP + 6;
+pub const WM_CAPTURE_SELECTION: u32 = WM_APP + 7;
+pub const PAGE_COUNT: usize = 7;
 const BRIGHTNESS_GUID: windows_sys::core::GUID =
     windows_sys::core::GUID::from_u128(0x8ffee2c6_2d01_46be_adb9_398addc5b4ff);
 #[link(name = "iphlpapi")]
@@ -103,6 +110,17 @@ pub enum Action {
     ShelfOpen(usize),
     ShelfRemove(usize),
     ShelfClear,
+    ClipCopy(usize),
+    ClipPin(usize),
+    ClipDelete(usize),
+    ClipClear,
+    ClipRetention,
+    ClipToggle,
+    CaptureStart(capture::Task, bool),
+    CaptureStop,
+    CaptureOpenImage,
+    CaptureOpenVideo,
+    CaptureFolder(capture::Task),
     Snooze,
     Menu,
 }
@@ -174,6 +192,10 @@ pub struct App {
     pub volume: Option<windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume>,
     pub last_volume: Option<i32>,
     pub last_wheel: Instant,
+    pub clipboard: clipboard::History,
+    pub capture: capture::Capture,
+    pub hover_buttons: Vec<(Action, f32, f32, Instant)>,
+    pub hover_target: Option<Action>,
 }
 impl App {
     pub unsafe fn new(hwnd: HWND, scale: f32, preview: bool) -> Result<Self, String> {
@@ -187,6 +209,8 @@ impl App {
         GetSystemPowerStatus(&mut power);
         let volume = audio_endpoint();
         let last_volume = audio_volume(&volume);
+        let clipboard = clipboard::History::new(store.root.clone(), hwnd as isize);
+        let capture = capture::Capture::new(store.root.clone());
         Ok(Self {
             hwnd,
             scale,
@@ -230,6 +254,10 @@ impl App {
             volume,
             last_volume,
             last_wheel: Instant::now() - Duration::from_secs(1),
+            clipboard,
+            capture,
+            hover_buttons: Vec::new(),
+            hover_target: None,
         })
     }
     pub unsafe fn save(&self) {
@@ -269,7 +297,11 @@ impl App {
         self.draw();
     }
     pub unsafe fn collapse(&mut self) {
-        if !self.dialog.is_null() || (self.page == 4 && self.todo_editor.is_some()) {
+        if !self.dialog.is_null()
+            || self.capture.selecting
+            || self.capture.busy
+            || (self.page == 4 && self.todo_editor.is_some())
+        {
             return;
         }
         if !self.expanded || self.open_anim.is_some_and(|m| m.closing) {
@@ -288,7 +320,7 @@ impl App {
             start: Instant::now(),
             duration: Duration::from_millis(300),
             from,
-            to: if self.state.minimal {
+            to: if self.state.minimal && !self.capture.recording() {
                 (112.0, 5.0)
             } else {
                 (150.0, 30.0)
@@ -299,7 +331,7 @@ impl App {
         self.draw();
     }
     pub unsafe fn navigate(&mut self, target: usize, direction: i32) {
-        let target = target % 5;
+        let target = target % PAGE_COUNT;
         if self.transition.is_some() {
             self.queued = Some((target, direction));
             return;
@@ -336,7 +368,7 @@ impl App {
     }
     pub unsafe fn step_page(&mut self, delta: i32) {
         let base = self.queued.map(|x| x.0).unwrap_or(self.page) as i32;
-        self.navigate((base + delta).rem_euclid(5) as usize, delta);
+        self.navigate((base + delta).rem_euclid(PAGE_COUNT as i32) as usize, delta);
     }
     pub unsafe fn show_peek(
         &mut self,
@@ -346,10 +378,18 @@ impl App {
         water: bool,
     ) {
         // Keep synthetic control runs independent of system volume/language/power overlays.
-        if self.synthetic_input {
+        if self.synthetic_input
+            || self.capture.busy
+            || self.capture.selecting
+            || self.capture.recording()
+        {
             return;
         }
-        if !self.dialog.is_null() || (self.page == 4 && self.todo_editor.is_some()) {
+        if !self.dialog.is_null()
+            || self.capture.selecting
+            || self.capture.busy
+            || (self.page == 4 && self.todo_editor.is_some())
+        {
             return;
         }
         self.peek = Some(Peek {
@@ -376,8 +416,8 @@ impl App {
         match action {
             Action::Page(delta) => self.step_page(delta),
             Action::Dot(target) => {
-                let forward = (target + 5 - self.page) % 5;
-                self.navigate(target, if forward <= 2 { 1 } else { -1 });
+                let forward = (target + PAGE_COUNT - self.page) % PAGE_COUNT;
+                self.navigate(target, if forward <= PAGE_COUNT / 2 { 1 } else { -1 });
             }
             Action::MediaPlay => self.send(Command::Toggle),
             Action::MediaPrevious => self.send(Command::Previous),
@@ -468,6 +508,50 @@ impl App {
                 self.save();
                 self.draw();
             }
+            Action::ClipCopy(i) => {
+                self.clipboard.copy(i);
+                self.draw();
+            }
+            Action::ClipPin(i) => {
+                self.clipboard.pin(i);
+                self.draw();
+            }
+            Action::ClipDelete(i) => {
+                self.clipboard.delete(i);
+                self.draw();
+            }
+            Action::ClipClear => {
+                self.clipboard.clear();
+                self.draw();
+            }
+            Action::ClipRetention => {
+                self.clipboard.retention();
+                self.draw();
+            }
+            Action::ClipToggle => {
+                self.clipboard.toggle();
+                self.draw();
+            }
+            Action::CaptureStart(task, area) => self.begin_capture(task, area),
+            Action::CaptureStop => {
+                self.capture.stop();
+                self.draw();
+            }
+            Action::CaptureOpenImage => {
+                if let Some(p) = &self.capture.last_image {
+                    Self::open_path(p);
+                }
+            }
+            Action::CaptureOpenVideo => {
+                if let Some(p) = &self.capture.last_video {
+                    Self::open_path(p);
+                }
+            }
+            Action::CaptureFolder(task) => {
+                let p = self.capture.folder(task);
+                let _ = std::fs::create_dir_all(&p);
+                Self::open_path(&p);
+            }
             Action::ShelfAdd => dialogs::choose_files(self),
             Action::ShelfOpen(i) => {
                 if let Some(path) = self.state.shelf.get(i) {
@@ -502,6 +586,82 @@ impl App {
             let _ = worker.tx.send(command);
         }
     }
+    pub unsafe fn open_path(path: &std::path::Path) {
+        ShellExecuteW(
+            null_mut(),
+            wide("open").as_ptr(),
+            wide(path).as_ptr(),
+            null(),
+            null(),
+            SW_SHOWNORMAL,
+        );
+    }
+    pub unsafe fn begin_capture(&mut self, task: capture::Task, area: bool) {
+        if self.capture.busy || self.capture.selecting || self.capture.recording() {
+            return;
+        }
+        self.peek = None;
+        self.closing = None;
+        self.transition = None;
+        self.open_anim = None;
+        self.lyrics = false;
+        self.page = 6;
+        self.expanded = true;
+        self.hover_target = None;
+        self.hover_buttons.clear();
+        self.frame_clock.stop();
+        SetWindowDisplayAffinity(self.hwnd, 0x11);
+        ShowWindow(self.hwnd, SW_HIDE);
+        if area {
+            self.capture.selecting = true;
+            if let Err(e) = capture::select(self.hwnd, task) {
+                self.capture.selecting = false;
+                self.capture.status = e;
+                ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+                self.draw();
+            }
+        } else {
+            self.capture
+                .start(task, capture::Region::desktop(), self.hwnd as isize);
+        }
+    }
+    pub fn button_zoom(&self, action: Action) -> f32 {
+        self.hover_buttons
+            .iter()
+            .find(|h| h.0 == action)
+            .map(|(_, from, to, start)| {
+                let t = (start.elapsed().as_secs_f32() / 0.14).clamp(0.0, 1.0);
+                1.0 + 0.05 * (from + (to - from) * (1.0 - (1.0 - t).powi(3)))
+            })
+            .unwrap_or(1.0)
+    }
+    pub unsafe fn set_button_hover(&mut self, target: Option<Action>) {
+        if target == self.hover_target {
+            return;
+        }
+        self.hover_target = target;
+        let values: Vec<_> = self
+            .hover_buttons
+            .iter()
+            .map(|h| (h.0, (self.button_zoom(h.0) - 1.0) / 0.05))
+            .collect();
+        for (action, from) in values {
+            if let Some(h) = self.hover_buttons.iter_mut().find(|h| h.0 == action) {
+                *h = (
+                    action,
+                    from,
+                    if target == Some(action) { 1.0 } else { 0.0 },
+                    Instant::now(),
+                );
+            }
+        }
+        if let Some(action) = target {
+            if !self.hover_buttons.iter().any(|h| h.0 == action) {
+                self.hover_buttons.push((action, 0.0, 1.0, Instant::now()));
+            }
+        }
+        self.animate();
+    }
     pub unsafe fn add_files(&mut self, files: Vec<String>) {
         for path in files {
             if PathBuf::from(&path).exists()
@@ -523,6 +683,10 @@ impl App {
     pub unsafe fn tick(&mut self) {
         let now = Local::now();
         let mut redraw = false;
+        redraw |= self.clipboard.poll() && self.page == 5 && self.expanded;
+        if self.capture.recording() {
+            redraw = true;
+        }
         if self
             .peek
             .as_ref()
@@ -619,8 +783,8 @@ impl App {
             self.show_peek("Volume", format!("{}%", volume.unwrap_or(0)), WHITE, false);
         }
         self.last_volume = volume;
-        let fullscreen = is_fullscreen(self.hwnd);
-        if fullscreen != self.fullscreen {
+        let fullscreen = !self.capture.recording() && is_fullscreen(self.hwnd);
+        if fullscreen != self.fullscreen && !self.capture.busy && !self.capture.selecting {
             self.fullscreen = fullscreen;
             ShowWindow(
                 self.hwnd,
@@ -650,6 +814,12 @@ impl App {
             self.collapse();
         }
         let mut active = false;
+        self.hover_buttons
+            .retain(|(_, _, to, start)| *to > 0.0 || start.elapsed() < Duration::from_millis(140));
+        active |= self
+            .hover_buttons
+            .iter()
+            .any(|(_, _, _, start)| start.elapsed() < Duration::from_millis(140));
         if let Some(motion) = self.open_anim {
             if motion.start.elapsed() < motion.duration {
                 active = true;
@@ -668,7 +838,7 @@ impl App {
                 self.transition = None;
                 if let Some((target, direction)) = self.queued.take() {
                     self.navigate(target, direction);
-                    active = self.transition.is_some();
+                    active |= self.transition.is_some();
                 }
             }
         }
@@ -699,6 +869,16 @@ impl App {
             wide("Minimal notch").as_ptr(),
         );
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
+        AppendMenuW(menu, MF_STRING, 105, wide("Clipboard history").as_ptr());
+        AppendMenuW(
+            menu,
+            MF_STRING,
+            106,
+            wide("Screenshot / recording").as_ptr(),
+        );
+        if self.capture.recording() {
+            AppendMenuW(menu, MF_STRING, 107, wide("Stop recording").as_ptr());
+        }
         AppendMenuW(menu, MF_STRING, 103, wide("About Luma").as_ptr());
         AppendMenuW(menu, MF_STRING, 104, wide("Exit").as_ptr());
         let mut p: POINT = std::mem::zeroed();
@@ -727,10 +907,22 @@ impl App {
                 self.draw();
             }
             103 => {
-                MessageBoxW(self.hwnd,wide("Luma 1.2.0\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
+                MessageBoxW(self.hwnd,wide("Luma 1.3.0\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
             }
             104 => {
                 PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
+            }
+            105 => {
+                self.navigate(5, 1);
+                self.open();
+            }
+            106 => {
+                self.navigate(6, 1);
+                self.open();
+            }
+            107 => {
+                self.capture.stop();
+                self.draw();
             }
             _ => {}
         }
@@ -843,6 +1035,10 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
     if msg == WM_CLOSE {
         APP.with(|a| {
             if let Some(app) = a.borrow_mut().as_mut() {
+                app.capture.shutdown();
+                app.capture.poll();
+                windows_sys::Win32::System::DataExchange::RemoveClipboardFormatListener(hwnd);
+                UnregisterHotKey(hwnd, 1);
                 app.save();
                 app.tray(false);
             }
@@ -868,6 +1064,11 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
             | WM_DROP_LIST
             | WM_NETWORK
             | WM_POWERBROADCAST
+            | WM_CLIPBOARD_READY
+            | WM_CLIPBOARDUPDATE
+            | WM_CAPTURE_READY
+            | WM_CAPTURE_SELECTION
+            | WM_HOTKEY
     );
     if !handled {
         return DefWindowProcW(hwnd, msg, w, l);
@@ -877,6 +1078,23 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
             return;
         };
         let Some(a) = guard.as_mut() else { return };
+        // Synthetic test profiles accept only tagged pointer messages from their harness.
+        // Normal physical pointer activity continues to work in the user's main instance.
+        if a.synthetic_input
+            && matches!(
+                msg,
+                WM_MOUSEMOVE
+                    | WM_MOUSELEAVE
+                    | WM_LBUTTONDOWN
+                    | WM_LBUTTONUP
+                    | WM_RBUTTONUP
+                    | WM_MOUSEWHEEL
+                    | WM_MOUSEHWHEEL
+            )
+            && w & 0x40000000 == 0
+        {
+            return;
+        }
         let x = (l as u16 as i16) as f32 / a.scale;
         let y = ((l as u32 >> 16) as u16 as i16) as f32 / a.scale;
         match msg {
@@ -931,13 +1149,19 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                     }
                 }
                 a.closing = None;
+                a.set_button_hover(a.hit(x, y));
             }
             WM_MOUSELEAVE => {
+                a.set_button_hover(None);
                 a.frame_clock
                     .record(Duration::ZERO, (a.window_width, a.window_height), "leave");
                 a.hover = false;
-                a.closing = Some(Instant::now());
-                if a.dialog.is_null() {
+                a.closing = if a.capture.busy || a.capture.selecting {
+                    None
+                } else {
+                    Some(Instant::now())
+                };
+                if a.dialog.is_null() && a.closing.is_some() {
                     a.animate();
                 }
             }
@@ -986,6 +1210,14 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                     let delta = ((w >> 16) as u16 as i16) as i32;
                     if a.lyrics {
                         a.lyric_scroll = (a.lyric_scroll + if delta < 0 { 1 } else { -1 }).max(0);
+                        a.draw();
+                    } else if a.page == 5 && a.expanded && a.clipboard.index.entries.len() > 3 {
+                        a.clipboard.scroll = if delta < 0 {
+                            (a.clipboard.scroll + 1)
+                                .min(a.clipboard.index.entries.len().saturating_sub(3))
+                        } else {
+                            a.clipboard.scroll.saturating_sub(1)
+                        };
                         a.draw();
                     } else if a.page == 4 && a.expanded && a.state.todos.len() > 3 {
                         a.todo_scroll = if delta < 0 {
@@ -1059,6 +1291,49 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                     }
                 }
             }
+            WM_CLIPBOARDUPDATE => a.clipboard.changed(),
+            WM_CLIPBOARD_READY => {
+                if a.clipboard.poll() && a.page == 5 && a.expanded {
+                    a.draw();
+                }
+            }
+            WM_CAPTURE_READY => {
+                if a.capture.poll() {
+                    if a.capture.recording() && !a.capture.stopping() {
+                        RegisterHotKey(
+                            hwnd,
+                            1,
+                            MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT,
+                            b'R' as u32,
+                        );
+                    }
+                    if !a.capture.recording() {
+                        UnregisterHotKey(hwnd, 1);
+                        SetWindowDisplayAffinity(hwnd, 0);
+                    }
+                    if !a.capture.busy && !a.capture.selecting {
+                        a.fullscreen = false;
+                        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                        a.draw();
+                    }
+                }
+            }
+            WM_CAPTURE_SELECTION => {
+                let selected = Box::from_raw(l as *mut capture::Selection);
+                a.capture.selecting = false;
+                if let Some(region) = selected.region {
+                    a.capture.start(selected.task, region, hwnd as isize);
+                } else {
+                    SetWindowDisplayAffinity(hwnd, 0);
+                    a.capture.status = "Selection cancelled".into();
+                    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                    a.draw();
+                }
+            }
+            WM_HOTKEY if w == 1 => {
+                a.capture.stop();
+                a.draw();
+            }
             WM_TRAY => {
                 if l as u32 == WM_LBUTTONUP || l as u32 == WM_RBUTTONUP {
                     a.menu();
@@ -1131,6 +1406,23 @@ fn main() {
 unsafe fn run() -> Result<(), String> {
     let args: Vec<String> = std::env::args().collect();
     let _ = windows::Win32::System::Ole::OleInitialize(None);
+    if args.iter().any(|s| s == "--clipboard-test") {
+        let root = Store::new().root;
+        let results = clipboard::integration_check(&root)?;
+        std::fs::write(root.join("clipboard-test-results.txt"), results.join("\n"))
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    if args.iter().any(|s| s == "--capture-test") {
+        let root = Store::new().root;
+        let check_root = root.clone();
+        let results = std::thread::spawn(move || capture::integration_check(&check_root))
+            .join()
+            .map_err(|_| "Capture test thread failed")??;
+        std::fs::write(root.join("capture-test-results.txt"), results.join("\n"))
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
     if args.iter().any(|s| s == "--media-fixture") {
         let root = Store::new().root;
         return media::fixture(&root, 120).map_err(|e| e.to_string());
@@ -1204,6 +1496,9 @@ unsafe fn run() -> Result<(), String> {
         return Ok(());
     }
     app.worker = Some(MediaWorker::start(hwnd as isize));
+    if !app.synthetic_input || std::env::var_os("LUMA_TEST_CLIPBOARD").is_some() {
+        windows_sys::Win32::System::DataExchange::AddClipboardFormatListener(hwnd);
+    }
     app.tray(true);
     DragAcceptFiles(hwnd, 1);
     let frame_handle = app.frame_clock.handle;

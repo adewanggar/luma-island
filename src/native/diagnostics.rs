@@ -3,9 +3,17 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
     let root = a.store.root.clone();
     std::fs::create_dir_all(root.join("screenshots")).map_err(|e| e.to_string())?;
     let mut results = Vec::new();
-    for (page, name) in ["music", "focus", "water", "shelf", "tasks"]
-        .into_iter()
-        .enumerate()
+    for (page, name) in [
+        "music",
+        "focus",
+        "water",
+        "shelf",
+        "tasks",
+        "clipboard",
+        "capture",
+    ]
+    .into_iter()
+    .enumerate()
     {
         a.page = page;
         a.expanded = true;
@@ -17,6 +25,93 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
         results.push(format!("PASS native render {name}"));
     }
     if workflow {
+        a.page = 0;
+        a.expanded = true;
+        a.set_button_hover(Some(Action::MediaPlay));
+        a.hover_buttons[0].3 = Instant::now() - Duration::from_millis(70);
+        let zoom = a.button_zoom(Action::MediaPlay);
+        assert!(zoom > 1.03 && zoom <= 1.05);
+        a.draw();
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join("screenshots/music-hover.png"))?;
+        a.hover_buttons[0].3 = Instant::now() - Duration::from_millis(150);
+        a.animation_tick();
+        assert!(!a.frame_clock.active());
+        a.set_button_hover(None);
+        a.hover_buttons[0].3 = Instant::now() - Duration::from_millis(150);
+        a.animation_tick();
+        assert!(a.hover_buttons.is_empty() && !a.frame_clock.active());
+        results.push("PASS subtle button hover zoom eases in/out and stops its frame timer".into());
+        let sample_time = Local::now();
+        for (id, kind, text, pinned) in [
+            ("1111111111111111", "text", "A pinned clipboard note", true),
+            (
+                "2222222222222222",
+                "link",
+                "https://example.com/a-favorite-link",
+                false,
+            ),
+        ] {
+            a.clipboard.index.insert(clipboard::Entry {
+                id: id.into(),
+                kind: kind.into(),
+                text: text.into(),
+                at: sample_time,
+                pinned,
+                width: 0,
+                height: 0,
+            });
+        }
+        let image_path = root.join("clipboard/3333333333333333.png");
+        std::fs::write(&image_path, include_bytes!("../../assets/luma-icon.png"))
+            .map_err(|e| e.to_string())?;
+        a.clipboard.index.insert(clipboard::Entry {
+            id: "3333333333333333".into(),
+            kind: "image".into(),
+            text: String::new(),
+            at: sample_time,
+            pinned: false,
+            width: 256,
+            height: 256,
+        });
+        a.page = 5;
+        a.draw();
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join("screenshots/clipboard-filled.png"))?;
+        a.clipboard.index.entries.clear();
+        a.capture.preview_recording(83);
+        a.page = 6;
+        a.expanded = true;
+        a.draw();
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join("screenshots/capture-recording.png"))?;
+        a.expanded = false;
+        a.draw();
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join("screenshots/closed-recording.png"))?;
+        assert!(a.window_width >= 150.0 && a.window_height >= 30.0);
+        results
+            .push("PASS recording duration and red indicator render while open and closed".into());
+        let minimal = a.state.minimal;
+        a.state.minimal = true;
+        a.draw();
+        assert_eq!(a.window_height, 30.0);
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join("screenshots/minimal-recording.png"))?;
+        a.state.minimal = minimal;
+        a.capture.shutdown();
+        a.expanded = true;
+        results.push("PASS minimal mode keeps a visible recording indicator".into());
         a.page = 1;
         a.focus.toggle();
         assert!(a.focus.running);

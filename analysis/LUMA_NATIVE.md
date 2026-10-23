@@ -83,3 +83,24 @@ Bukti lokal: `analysis/luma-verification-f5e14a403cfd4973a49090c3a870d9f7`; loka
 
 EXE 1.2.0: 871,936 byte, SHA-256 `634440db936104eccca092fe32d26ba80f13b13aac93310c9a71a036f77d97fc`.
 Installer 1.2.0: 2,688,060 byte, SHA-256 `514d77c43976e342fe091b96ead8e26bf956a2c002764b64f7691792d8123269`. Integritas archive lulus dan executable hasil ekstraksi identik dengan executable yang diuji.
+
+## Clipboard, capture dan hover 1.3.0
+
+Dua halaman ditambahkan setelah Tasks, dengan navigasi tujuh titik yang tetap memakai gaya sebelumnya. Clipboard mendengarkan WM_CLIPBOARDUPDATE melalui AddClipboardFormatListener, bukan polling. Worker membaca teks Unicode/URL, PNG, DIB atau DIBV5 dan mengompresi gambar di luar UI thread. Klik baris menyalin kembali teks atau PNG + DIBV5. Index lokal menyimpan maksimal 100 entri; 25 pin dipertahankan saat Clear atau kedaluwarsa otomatis. Default retensi 7 hari, dengan pilihan 1 jam, 1 hari, 7 hari, 30 hari dan off. Pause menghentikan penerimaan entri baru. Format monitor-exclusion dan clipboard-history opt-out dihormati. Hanya tiga thumbnail maksimal 256 px yang di-cache; gambar penuh berada di disk.
+
+Capture memakai selektor area Win32 di virtual desktop dan GDI untuk mengambil piksel. PNG disimpan di Pictures/Luma, MP4 H.264 di Videos/Luma melalui Media Foundation; folder mengikuti Known Folders Windows. Perekaman screen-only, target 30 fps, maksimal 1920 × 1080 dengan rasio dipertahankan dan dimensi genap. Tidak ada FFmpeg atau runtime tambahan. Selector dapat dibatalkan dengan Escape/klik kanan. Notch dikecualikan dari capture, dengan dukungan penuh WDA_EXCLUDEFROMCAPTURE pada Windows 10 2004+. Stop tersedia dari notch, tray atau hotkey Ctrl+Shift+R saat tersedia; keluar aplikasi menunggu finalisasi MP4. Bagian rekaman yang sudah dapat difinalisasi tetap disimpan bila capture terputus. Rekaman yang gagal difinalisasi tidak dihapus otomatis.
+
+Titik merah dan durasi tampil pada header terbuka/tertutup. Mode minimal mempertahankan tinggi 30 px selama merekam. Notch tetap tersedia ketika merekam aplikasi fullscreen. Screenshot dan encoding berjalan pada worker; capture diserialkan agar operasi baru tidak memulai sesi kedua. Hover tombol memakai ease-out 140 ms hingga 1.05×, lalu kembali halus; geometri klik stabil. Ikon musik dan panah mengikuti skala yang sama. Tidak mempertahankan timer frame sesudah hover selesai.
+
+Pengujian final: **66 pemeriksaan lulus** (21 unit, 21 UI/render/alur, 16 kontrol native, 4 capture/encoder/decoder dan 4 SMTC). Uji kontrol mencakup pin, retensi, pause/resume, hapus/Clear yang mempertahankan pin, cancel seleksi, dimensi screenshot area/full screen, Stop MP4 melalui notch, handler hotkey saat tertutup, serta finalisasi saat keluar. Indikator merah diperiksa pada PNG terbuka, tertutup dan minimal: masing-masing 36, 15 dan 15 piksel merah.
+
+Enam pemeriksaan clipboard native juga lulus pada pengujian terpisah: Unicode, URL, replay PNG/DIBV5, dua format opt-out, dan registrasi listener (`analysis/luma-features-00727bc2dfaa48d3a504e3efefe02406/clipboard-check`). Pada putaran final pemeriksaan clipboard tersebut dilewati karena format clipboard aktif tidak dapat dipertahankan seluruhnya; harness tidak mengubah clipboard pada kondisi ini. Data clipboard pengguna tidak dicetak atau dimasukkan ke repository.
+
+Bukti final: `analysis/luma-verification-a0b22e8f83fb4262869d6d3a5eed5766`. MP4 fixture warna merah/biru berhasil dikodekan dan didekode dengan orientasi benar, serta seluruh 15 frame terbaca; rekaman area desktop nyata juga berhasil dihentikan, difinalisasi dan didekode.
+
+Gerakan: 324 frame; interval median **16.640 ms / 60.09 fps**, p95 19.152 ms, maksimum 40.904 ms, waktu render p95 8.173 ms. Leave sampai mulai menutup 108.40–113.26 ms; lebar overshoot 428.0 px dan minimum tutup 141.99 px. Ada satu interval lebih panjang; angka ini tetap merupakan cadence pengiriman render, bukan jaminan presentasi monitor. Data: `analysis/luma-motion-20261023-155402`.
+
+RAM idle 1.3.0: working set median **28.52 MiB**, private bytes **5.64 MiB**, lima sampel CPU 0.0%. Metode: notch tertutup, profil terisolasi dengan riwayat kosong, listener clipboard aktif, tanpa rekaman, warmup 8 detik, lima sampel berjarak 0.5 detik, tanpa trimming working set. Tidak mewakili memori saat encoding atau menyimpan banyak clipboard teks/gambar. Data: `analysis/luma-idle-1.3.0-20261023-155556`.
+
+EXE 1.3.0: 992,256 byte, SHA-256 `bd4f95fb2294918f820dcaaf4826e1777ec8d6ebb32b46457ca4dca9f94e3be3`.
+Installer 1.3.0: 2,732,999 byte, SHA-256 `c85faf816f9cced4f9125fa50449f37799882a0071aa655995d76cc81d76ef80`. Archive lulus dan payload hasil ekstraksi sama persis dengan EXE yang diuji. Pembuatan installer kini memakai folder staging unik agar kegagalan pembaruan resource tidak menimpa installer terakhir yang berhasil.

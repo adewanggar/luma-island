@@ -1,4 +1,4 @@
-# Luma 1.2.0
+# Luma 1.3.0
 
 Desktop notch untuk Windows, dibangun ulang memakai **Rust dan API Windows native** berdasarkan analisis MCP REA + Ghidra terhadap aplikasi referensi. Nama, ikon, dan ilustrasi kini memakai identitas **Luma**. Source utama ada di `src/native`; runtime aplikasi tidak memakai WPF, .NET, Electron, atau WebView.
 
@@ -21,6 +21,7 @@ Tampilan 1.2.0 memakai satu permukaan hitam tanpa kartu besar: informasi musik s
 - Kursor keluar selama 90 ms memulai penutupan pada frame berikutnya. Pengingat dan editor tetap dapat berinteraksi normal.
 - Ikon baterai/charging dan jam memakai satu header yang tetap hadir. Jam berada tepat di tengah notch saat tertutup. Posisi, radius ikon dan ukuran jam mengikuti lebar notch secara kontinu; tanggal muncul di ruang yang terbuka tanpa menimpa jam.
 - Geser halaman 340 ms, dengan ease-out, clipping, dan antrean tujuan terakhir saat input cepat. Header, panah dan indikator tetap diam.
+- Hover tombol membesar maksimal 5% dengan ease-out 140 ms; saat kursor keluar ukurannya kembali halus. Area klik tetap stabil dan timer berhenti setelah animasi selesai.
 - Timer frame dibatalkan ketika animasi selesai. Jam dan pengingat diperiksa sekali per detik; gambar tidak digambar ulang untuk setiap perubahan timeline media yang tidak mengubah tampilan.
 - Sampul media didekode ke cache maksimum 256 px; byte sampul berbagi kepemilikan tanpa salinan setiap pembaruan.
 
@@ -33,10 +34,16 @@ Angka pengukuran build final, metode, interval frame, dan perbandingan dengan bi
 - Air minum: botol, target harian, jam pengingat, catatan, progres, grafik per jam dan snooze. Default 500 ml / 2000 ml / 08:00–17:00.
 - Shelf: drop file/folder, buka, drag keluar, hapus referensi dan clear. Penghapusan referensi tidak menghapus file aslinya.
 - Tugas: tambah dan edit langsung di dalam notch, kolom judul dan pengingat, Save/Cancel, selesai, hapus lewat klik kanan serta jumlah selesai hari ini. Mendukung Tab, Enter, Escape, panah, Home/End, seleksi, Unicode dan clipboard Ctrl+A/C/X/V. Notch tetap terbuka saat mengisi formulir.
+- Clipboard: halaman keenam menyimpan teks Unicode, URL, serta gambar yang disalin selama Luma berjalan. Klik baris untuk menyalin ulang, bintang untuk pin/unpin, dan × untuk menghapus satu item. Roda mouse menggulir daftar. Maksimal 100 item dengan 25 pin; gambar tersimpan di disk dan hanya tiga thumbnail yang di-cache.
+- Capture: halaman ketujuh menyediakan Select area dan Full screen untuk PNG, serta Screen/Area untuk merekam MP4 H.264. Escape atau klik kanan membatalkan seleksi. Durasi dan titik merah tetap terlihat pada notch tertutup, termasuk mode minimal. Stop tersedia di notch, tray, serta Ctrl+Shift+R bila kombinasi tersebut tersedia. Keluar aplikasi menyelesaikan file MP4 yang sedang direkam.
 - Tray: startup Windows, mascot, minimal notch, About dan Exit.
 - Overlay volume, Caps Lock, bahasa keyboard, jaringan, charger/baterai, serta brightness jika perangkat melaporkannya. Bersembunyi saat aplikasi foreground memenuhi layar.
 
 Data ada di `%LOCALAPPDATA%\Luma\state.json`; `LUMA_DATA` menentukan folder lain. Pada penggunaan pertama, JSON prototipe di `%LOCALAPPDATA%\NusaRebuilt` dapat disalin secara logis ke Luma tanpa menimpa file lamanya. Data teks binary asli tidak diimpor otomatis.
+
+Riwayat clipboard berada di `%LOCALAPPDATA%\Luma\clipboard`, terpisah dari clipboard history Windows dan tersimpan lokal. Default item tanpa pin kedaluwarsa setelah 7 hari. Klik **Auto** untuk berputar antara 1 jam, 1 hari, 7 hari, 30 hari, atau nonaktif; **Clear** mempertahankan pin. **Pause/Resume** mengatur pemantauan. Luma menghormati format pengecualian/history opt-out yang dijelaskan dalam [dokumentasi clipboard Microsoft](https://learn.microsoft.com/en-us/windows/win32/dataxchg/clipboard-formats). Riwayat sebelum Luma berjalan tidak diimpor.
+
+PNG disimpan ke folder Pictures pengguna di subfolder `Luma`; MP4 ke Videos pengguna di subfolder `Luma`. Tombol Folder/Open membuka hasilnya. Full screen mencakup virtual desktop; rekaman dibatasi maksimal 1920 × 1080 pada target 30 fps sambil mempertahankan rasio layar/area. Perekaman saat ini **tanpa audio**. Encoder memakai Media Foundation Windows, tanpa proses FFmpeg. Notch dikecualikan dari capture menggunakan API Windows; pengecualian penuh memerlukan Windows 10 2004 atau lebih baru. Konten yang dilindungi dan secure desktop dapat tidak tertangkap. Saat `LUMA_DATA` diatur, hasil uji berada di subfolder `captures` dalam folder tersebut.
 
 ## Build dan pengujian
 
@@ -49,7 +56,7 @@ python analysis/probe_motion.py
 python analysis/benchmark_native.py
 ```
 
-Installer memakai Inno Setup dari `tools/innosetup/tools/ISCC.exe` atau PATH. `test.ps1` menjalankan unit test Rust, render lima halaman, antrean transisi, penyimpanan, input editor tugas di dalam notch, pengaturan air Win32 dan integrasi media melalui audio lokal senyap. Probe kontrol dan gerakan memakai Python; benchmark memerlukan `psutil`. Probe gerakan memindahkan pointer sebentar pada jendela uji dan mengembalikannya jika pengguna tidak memindahkannya sendiri.
+Installer memakai Inno Setup dari `tools/innosetup/tools/ISCC.exe` atau PATH. `test.ps1` menjalankan unit test Rust, render tujuh halaman, antrean transisi, hover, penyimpanan, editor tugas, pengaturan air Win32, kontrol clipboard/capture dan integrasi media melalui audio lokal senyap. PNG dan MP4 diuji lewat encoder/decoder native, termasuk rekaman pendek area desktop. Uji clipboard menyalin fixture sementara dan memulihkan format sebelumnya; bila semua format tidak dapat dipertahankan, uji tersebut dilewati tanpa mengubah clipboard. Probe kontrol memerlukan Python dan Pillow; benchmark memerlukan `psutil`. Probe gerakan memindahkan pointer sebentar pada jendela uji dan mengembalikannya jika pengguna tidak memindahkannya sendiri.
 
 Setiap folder `LUMA_DATA` memiliki single-instance guard sendiri agar pengujian tidak mengambil alih aplikasi pengguna. Probe kontrol menggunakan pesan input sintetis pada proses uji dengan `LUMA_SYNTHETIC_INPUT=1`, tanpa menangkap atau memindahkan pointer sistem.
 

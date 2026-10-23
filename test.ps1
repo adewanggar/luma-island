@@ -20,6 +20,12 @@ try {
     Get-Content (Join-Path $env:LUMA_DATA 'ui-test-results.txt')
     & python (Join-Path $PSScriptRoot 'analysis\native_ui_probe.py') $app (Join-Path $root 'controls')
     if ($LASTEXITCODE -ne 0) { throw 'Native controls failed' }
+    foreach ($mode in @('clipboard','capture')) {
+        $env:LUMA_DATA = Join-Path $root ($mode + '-integration')
+        $integration = Start-Process -FilePath $app -ArgumentList ('--' + $mode + '-test') -PassThru -WindowStyle Hidden
+        if (-not $integration.WaitForExit(35000) -or $integration.ExitCode -ne 0) { throw "$mode integration failed: $root" }
+        Get-Content (Join-Path $env:LUMA_DATA ($mode + '-test-results.txt'))
+    }
     $fixtureData = Join-Path $root 'fixture'
     $env:LUMA_DATA = $fixtureData
     $fixture = Start-Process -FilePath $app -ArgumentList '--media-fixture' -PassThru -WindowStyle Hidden

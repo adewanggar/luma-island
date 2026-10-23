@@ -16,7 +16,7 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
         }
     } else if a.peek.is_some() {
         360.0
-    } else if a.state.minimal {
+    } else if a.state.minimal && !a.capture.recording() {
         112.0
     } else {
         150.0
@@ -25,7 +25,7 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
         OPEN_HEIGHT
     } else if a.peek.is_some() {
         60.0
-    } else if a.state.minimal {
+    } else if a.state.minimal && !a.capture.recording() {
         5.0
     } else {
         30.0
@@ -97,7 +97,7 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
         return;
     }
     if !a.expanded || a.open_anim.is_some_and(|m| m.closing && w < 200.0) {
-        if !a.state.minimal {
+        if !a.state.minimal && !a.capture.recording() {
             if a.media.playing {
                 for i in 0..5 {
                     r.round_rect(
@@ -155,8 +155,23 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
         0xff30343e,
         Action::Page(-1),
     );
-    r.line(24.0, 70.0, 20.0, 74.0, WHITE, 1.5);
-    r.line(20.0, 74.0, 24.0, 78.0, WHITE, 1.5);
+    let zoom = a.button_zoom(Action::Page(-1));
+    r.line(
+        22.0 + 2.0 * zoom,
+        74.0 - 4.0 * zoom,
+        22.0 - 2.0 * zoom,
+        74.0,
+        WHITE,
+        1.5 * zoom,
+    );
+    r.line(
+        22.0 - 2.0 * zoom,
+        74.0,
+        22.0 + 2.0 * zoom,
+        74.0 + 4.0 * zoom,
+        WHITE,
+        1.5 * zoom,
+    );
     button(
         a,
         r,
@@ -168,10 +183,26 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
         0xff30343e,
         Action::Page(1),
     );
-    r.line(393.0, 70.0, 397.0, 74.0, WHITE, 1.5);
-    r.line(397.0, 74.0, 393.0, 78.0, WHITE, 1.5);
-    let mut x = (420.0 - 49.0) / 2.0;
-    for i in 0..5 {
+    let zoom = a.button_zoom(Action::Page(1));
+    r.line(
+        395.0 - 2.0 * zoom,
+        74.0 - 4.0 * zoom,
+        395.0 + 2.0 * zoom,
+        74.0,
+        WHITE,
+        1.5 * zoom,
+    );
+    r.line(
+        395.0 + 2.0 * zoom,
+        74.0,
+        395.0 - 2.0 * zoom,
+        74.0 + 4.0 * zoom,
+        WHITE,
+        1.5 * zoom,
+    );
+    let total = 15.0 + (PAGE_COUNT - 1) as f32 * 8.5;
+    let mut x = (420.0 - total) / 2.0;
+    for i in 0..PAGE_COUNT {
         let width = if a.page == i { 15.0 } else { 4.0 };
         r.round_rect(
             x,
@@ -206,14 +237,21 @@ unsafe fn button(
     color: u32,
     action: Action,
 ) {
-    r.round_rect(x, y, w, h, h / 2.0, color, None);
+    let zoom = a.button_zoom(action);
+    let (draw_x, draw_y, draw_w, draw_h) = (
+        x - w * (zoom - 1.0) / 2.0,
+        y - h * (zoom - 1.0) / 2.0,
+        w * zoom,
+        h * zoom,
+    );
+    r.round_rect(draw_x, draw_y, draw_w, draw_h, draw_h / 2.0, color, None);
     if !text.is_empty() {
         r.centered_text(
             text,
             x + w / 2.0,
-            y + (h - 17.0) / 2.0,
-            w - 8.0,
-            11.0,
+            y + (h - 17.0 * zoom) / 2.0,
+            draw_w - 8.0,
+            11.0 * zoom,
             false,
             WHITE,
         );
@@ -227,7 +265,11 @@ unsafe fn button(
     });
 }
 unsafe fn header(a: &App, r: &mut Renderer) {
-    let pose = motion::header_pose(a.window_width, a.state.minimal, a.lyrics);
+    let pose = motion::header_pose(
+        a.window_width,
+        a.state.minimal && !a.capture.recording(),
+        a.lyrics,
+    );
     let clip = r.save();
     r.clip(
         r.ox + 14.0,
@@ -238,11 +280,19 @@ unsafe fn header(a: &App, r: &mut Renderer) {
     r.image("brand", 16.0, 8.0, 18.0, 18.0, 5.0);
     r.text("Luma", 39.0, 7.0, 46.0, 13.0, true, WHITE);
     r.centered_text(
-        ["Music", "Focus", "Water", "Files", "Tasks"][a.page],
+        [
+            "Music",
+            "Focus",
+            "Water",
+            "Files",
+            "Tasks",
+            "Clipboard",
+            "Capture",
+        ][a.page],
         110.0,
         11.0,
-        42.0,
-        9.0,
+        54.0,
+        8.5,
         false,
         MINT,
     );
@@ -250,12 +300,12 @@ unsafe fn header(a: &App, r: &mut Renderer) {
 }
 
 unsafe fn shared_header(a: &App, r: &mut Renderer, width: f32) {
-    if a.state.minimal && width < 125.0 {
+    if a.state.minimal && !a.capture.recording() && width < 125.0 {
         return;
     }
     let old = r.ox;
     r.ox = 0.0;
-    let pose = motion::header_pose(width, a.state.minimal, a.lyrics);
+    let pose = motion::header_pose(width, a.state.minimal && !a.capture.recording(), a.lyrics);
     let level = if a.last_power.1 <= 100 {
         a.last_power.1 as f32 / 100.0
     } else {
@@ -335,7 +385,23 @@ unsafe fn shared_header(a: &App, r: &mut Renderer, width: f32) {
         true,
         WHITE,
     );
-    if a.media.playing && pose.progress > 0.8 {
+    if a.capture.recording() {
+        let right = if pose.progress > 0.8 {
+            (640.0 - width) / 2.0 + 353.0
+        } else {
+            349.0
+        };
+        r.ellipse(right, 12.0, 5.0, 5.0, RED);
+        r.text(
+            &format_time(a.capture.seconds()),
+            right + 8.0,
+            8.0,
+            49.0,
+            8.5,
+            true,
+            WHITE,
+        );
+    } else if a.media.playing && pose.progress > 0.8 {
         let right = (640.0 - width) / 2.0 + 388.0;
         for i in 0..5 {
             r.round_rect(
@@ -361,6 +427,8 @@ unsafe fn page(a: &mut App, r: &mut Renderer, p: usize, offset: f32, interactive
         2 => water(a, r),
         3 => shelf(a, r),
         4 => todo(a, r),
+        5 => clipboard_page(a, r),
+        6 => capture_page(a, r),
         _ => {}
     }
     if !interactive {
@@ -460,17 +528,25 @@ unsafe fn music(a: &mut App, r: &mut Renderer) {
     );
     button(a, r, "", 151.0, 111.0, 36.0, 34.0, 0, Action::MediaPrevious);
     button(a, r, "", 235.0, 111.0, 36.0, 34.0, 0, Action::MediaNext);
-    for (cx, direction) in [(169.0, -1.0), (253.0, 1.0)] {
-        let back = cx - direction * 5.0;
+    for (cx, direction, action) in [
+        (169.0, -1.0, Action::MediaPrevious),
+        (253.0, 1.0, Action::MediaNext),
+    ] {
+        let zoom = a.button_zoom(action);
+        let back = cx - direction * 5.0 * zoom;
         r.triangle(
-            [(back, 122.0), (cx + direction * 4.0, 128.0), (back, 134.0)],
+            [
+                (back, 128.0 - 6.0 * zoom),
+                (cx + direction * 4.0 * zoom, 128.0),
+                (back, 128.0 + 6.0 * zoom),
+            ],
             WHITE,
         );
         r.round_rect(
-            cx + direction * 5.0 - 1.0,
-            122.0,
-            2.0,
-            12.0,
+            cx + (direction * 5.0 - 1.0) * zoom,
+            128.0 - 6.0 * zoom,
+            2.0 * zoom,
+            12.0 * zoom,
             0.75,
             WHITE,
             None,
@@ -487,11 +563,35 @@ unsafe fn music(a: &mut App, r: &mut Renderer) {
         0xff24282a,
         Action::MediaPlay,
     );
+    let zoom = a.button_zoom(Action::MediaPlay);
     if a.media.playing {
-        r.round_rect(206.0, 122.0, 3.5, 12.0, 0.75, WHITE, None);
-        r.round_rect(213.0, 122.0, 3.5, 12.0, 0.75, WHITE, None);
+        r.round_rect(
+            211.0 - 5.0 * zoom,
+            128.0 - 6.0 * zoom,
+            3.5 * zoom,
+            12.0 * zoom,
+            0.75,
+            WHITE,
+            None,
+        );
+        r.round_rect(
+            211.0 + 2.0 * zoom,
+            128.0 - 6.0 * zoom,
+            3.5 * zoom,
+            12.0 * zoom,
+            0.75,
+            WHITE,
+            None,
+        );
     } else {
-        r.triangle([(208.0, 121.5), (218.0, 128.0), (208.0, 134.5)], WHITE);
+        r.triangle(
+            [
+                (211.0 - 3.0 * zoom, 128.0 - 6.5 * zoom),
+                (211.0 + 7.0 * zoom, 128.0),
+                (211.0 - 3.0 * zoom, 128.0 + 6.5 * zoom),
+            ],
+            WHITE,
+        );
     }
 }
 unsafe fn focus(a: &mut App, r: &mut Renderer) {
@@ -1050,6 +1150,290 @@ unsafe fn inline_todo(a: &mut App, r: &mut Renderer) {
         25.0,
         0xff35b95e,
         Action::TodoSave,
+    );
+}
+unsafe fn clipboard_page(a: &mut App, r: &mut Renderer) {
+    let count = a.clipboard.index.entries.len();
+    if count == 0 {
+        r.centered_text("Clipboard history", 210.0, 47.0, 330.0, 15.0, true, WHITE);
+        r.centered_text(
+            if a.clipboard.index.enabled {
+                "Copy text, a link, or an image."
+            } else {
+                "History is paused."
+            },
+            210.0,
+            77.0,
+            330.0,
+            10.0,
+            false,
+            DIM,
+        );
+    }
+    for row in 0..3 {
+        let i = a.clipboard.scroll + row;
+        let Some(entry) = a.clipboard.index.entries.get(i).cloned() else {
+            break;
+        };
+        let y = 36.0 + row as f32 * 28.0;
+        if entry.kind == "image" {
+            let key = format!("clip-preview-{row}");
+            if a.clipboard.preview_ids[row] != entry.id {
+                r.remove_image(&key);
+                if let Some(data) = a.clipboard.image(&entry.id) {
+                    r.load_image(&key, &data);
+                }
+                a.clipboard.preview_ids[row] = entry.id.clone();
+            }
+            let ratio = entry.width as f32 / entry.height.max(1) as f32;
+            let (w, h) = if ratio > 1.0 {
+                (24.0, 24.0 / ratio)
+            } else {
+                (24.0 * ratio, 24.0)
+            };
+            r.image(
+                &key,
+                36.0 + (24.0 - w) / 2.0,
+                y + (24.0 - h) / 2.0,
+                w,
+                h,
+                2.0,
+            );
+        } else {
+            r.text(
+                if entry.kind == "link" { "↗" } else { "Aa" },
+                36.0,
+                y + 2.0,
+                28.0,
+                13.0,
+                true,
+                if entry.kind == "link" { MINT } else { DIM },
+            );
+        }
+        let title = if entry.kind == "image" {
+            format!("Image · {} × {}", entry.width, entry.height)
+        } else {
+            entry
+                .text
+                .split_whitespace()
+                .take(30)
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        r.text(
+            &title,
+            70.0,
+            y + 2.0,
+            238.0,
+            10.0,
+            false,
+            if a.hover_target == Some(Action::ClipCopy(i)) {
+                MINT
+            } else {
+                WHITE
+            },
+        );
+        a.hits.push(Hit {
+            x: r.ox + 36.0,
+            y,
+            w: 282.0,
+            h: 24.0,
+            action: Action::ClipCopy(i),
+        });
+        button(
+            a,
+            r,
+            if entry.pinned { "★" } else { "☆" },
+            320.0,
+            y,
+            25.0,
+            23.0,
+            0,
+            Action::ClipPin(i),
+        );
+        button(a, r, "×", 351.0, y, 25.0, 23.0, 0, Action::ClipDelete(i));
+        r.line(36.0, y + 26.0, 378.0, y + 26.0, 0xff20232b, 0.7);
+    }
+    if !a.clipboard.status.is_empty() {
+        r.text(&a.clipboard.status, 38.0, 119.0, 340.0, 8.0, false, DIM);
+    }
+    let retention = a.clipboard.retention_label();
+    button(
+        a,
+        r,
+        retention,
+        30.0,
+        132.0,
+        97.0,
+        18.0,
+        0,
+        Action::ClipRetention,
+    );
+    button(
+        a,
+        r,
+        if a.clipboard.index.enabled {
+            "Pause"
+        } else {
+            "Resume"
+        },
+        132.0,
+        132.0,
+        66.0,
+        18.0,
+        0,
+        Action::ClipToggle,
+    );
+    button(
+        a,
+        r,
+        "Clear",
+        209.0,
+        132.0,
+        58.0,
+        18.0,
+        0,
+        Action::ClipClear,
+    );
+    r.text(&format!("{count}/100"), 329.0, 134.0, 52.0, 8.0, false, DIM);
+}
+unsafe fn capture_page(a: &mut App, r: &mut Renderer) {
+    r.text("Screenshot", 36.0, 39.0, 166.0, 12.0, true, WHITE);
+    button(
+        a,
+        r,
+        "Select area",
+        32.0,
+        64.0,
+        96.0,
+        27.0,
+        0xff24282a,
+        Action::CaptureStart(capture::Task::Screenshot, true),
+    );
+    button(
+        a,
+        r,
+        "Full screen",
+        134.0,
+        64.0,
+        92.0,
+        27.0,
+        0,
+        Action::CaptureStart(capture::Task::Screenshot, false),
+    );
+    if a.capture.last_image.is_some() {
+        button(
+            a,
+            r,
+            "Open PNG",
+            32.0,
+            98.0,
+            91.0,
+            22.0,
+            0,
+            Action::CaptureOpenImage,
+        );
+    }
+    button(
+        a,
+        r,
+        "Folder",
+        136.0,
+        98.0,
+        74.0,
+        22.0,
+        0,
+        Action::CaptureFolder(capture::Task::Screenshot),
+    );
+    r.line(237.0, 40.0, 237.0, 120.0, EDGE, 1.0);
+    if a.capture.recording() {
+        r.ellipse(254.0, 45.0, 6.0, 6.0, RED);
+        r.text(
+            &format_time(a.capture.seconds()),
+            267.0,
+            36.0,
+            110.0,
+            16.0,
+            true,
+            WHITE,
+        );
+        button(
+            a,
+            r,
+            if a.capture.stopping() {
+                "Saving…"
+            } else {
+                "■ Stop"
+            },
+            251.0,
+            65.0,
+            126.0,
+            28.0,
+            0xff572329,
+            Action::CaptureStop,
+        );
+        r.text("Ctrl+Shift+R to stop", 252.0, 102.0, 127.0, 8.0, false, DIM);
+    } else {
+        r.text("Record screen", 253.0, 39.0, 130.0, 12.0, true, WHITE);
+        button(
+            a,
+            r,
+            "● Screen",
+            249.0,
+            65.0,
+            80.0,
+            27.0,
+            0xff4b2228,
+            Action::CaptureStart(capture::Task::Record, false),
+        );
+        button(
+            a,
+            r,
+            "Area",
+            334.0,
+            65.0,
+            47.0,
+            27.0,
+            0,
+            Action::CaptureStart(capture::Task::Record, true),
+        );
+        if a.capture.last_video.is_some() {
+            button(
+                a,
+                r,
+                "Open MP4",
+                247.0,
+                98.0,
+                91.0,
+                22.0,
+                0,
+                Action::CaptureOpenVideo,
+            );
+        }
+        button(
+            a,
+            r,
+            "Folder",
+            336.0,
+            98.0,
+            48.0,
+            22.0,
+            0,
+            Action::CaptureFolder(capture::Task::Record),
+        );
+    }
+    r.text(
+        if a.capture.status.is_empty() {
+            "PNG · MP4 / H.264 · screen only, up to 1080p / 30 fps"
+        } else {
+            &a.capture.status
+        },
+        36.0,
+        132.0,
+        346.0,
+        8.0,
+        false,
+        DIM,
     );
 }
 unsafe fn lyrics(a: &mut App, r: &mut Renderer) {

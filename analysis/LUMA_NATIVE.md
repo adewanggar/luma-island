@@ -68,3 +68,18 @@ Posisi jam tertutup kini menggunakan titik tengah notch dan alignment teks cente
 14 unit test dan 16 pemeriksaan UI lulus pada 1.1.2. Verifikasi piksel PNG tertutup menemukan pusat glyph jam di x=320.0, sama dengan pusat notch x=320.0 (selisih 0.0 px, skala 1.0). Data lokal: `analysis/luma-clock-center-1ce7fe9baeb74d16b0c7ef68a2dacc92/center-verification.json`. Pengukuran RAM dan cadence di bagian sebelumnya berasal dari build 1.1.1.
 
 EXE 1.1.2: 870,400 byte, SHA-256 `273aff8384468e3699be243b5038031dac4c824022d9bd971ef31fe2533f40da`.
+
+## Tata letak 1.2.0
+
+Panel kini memakai satu permukaan tanpa kartu besar. Sampul dan metadata musik sejajar, timer fokus di tengah, progres air berupa garis, serta daftar tugas memakai pemisah tipis. Header menampilkan identitas Luma dan nama halaman; navigasi mempertahankan panah samping dan titik kecil di bawah. Tinggi terbuka 164 px, lebar normal tetap 420 px, dan ukuran tertutup tetap 150 × 30 px. Header baterai/jam serta editor tugas di dalam notch tetap dipertahankan.
+
+Kontrol musik memakai bentuk vektor: play/pause dalam lingkaran netral berdiameter 34 px, previous/next setinggi 12 px dengan area klik 36 × 34 px. Ketiga kontrol berbagi garis tengah dan berjarak sama. Seek dan area kliknya memakai konstanta posisi yang sama dengan renderer.
+
+41 pemeriksaan lulus: 14 unit test, 16 pemeriksaan UI/alur, 7 pemeriksaan kontrol, dan 4 pemeriksaan SMTC. Setiap folder data uji memiliki mutex sendiri dan harness memilih jendela berdasarkan PID. Mode input sintetis tidak menangkap pointer serta mengabaikan overlay sistem agar perubahan bahasa/volume/daya tidak mengganti halaman selama uji kontrol. Pemakaian normal tetap menerima overlay tersebut.
+
+Pengukuran gerakan final: 326 frame, interval median 16.658 ms (60.03 fps), p95 18.519 ms, maksimum 23.966 ms; waktu render p95 7.046 ms. Leave sampai mulai menutup 108.57–113.01 ms. Overshoot buka 428.0 px dan minimum tutup 141.99 px; pembalikan penutupan lulus. Pengukuran ini memakai metode pengiriman render yang dijelaskan sebelumnya, bukan hitungan frame monitor. RAM pada bagian sebelumnya merupakan pengukuran 1.1.1 dan tidak diukur ulang untuk perubahan tata letak ini.
+
+Bukti lokal: `analysis/luma-verification-f5e14a403cfd4973a49090c3a870d9f7`; lokasi trace gerakan terbaru dicatat dalam `analysis/luma-latest-motion.txt`.
+
+EXE 1.2.0: 871,936 byte, SHA-256 `634440db936104eccca092fe32d26ba80f13b13aac93310c9a71a036f77d97fc`.
+Installer 1.2.0: 2,688,060 byte, SHA-256 `514d77c43976e342fe091b96ead8e26bf956a2c002764b64f7691792d8123269`. Integritas archive lulus dan executable hasil ekstraksi identik dengan executable yang diuji.

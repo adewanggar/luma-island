@@ -16,13 +16,22 @@ u.SendMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
 u.PostMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
 u.GetWindowRect.argtypes = [w.HWND, c.POINTER(w.RECT)]
 u.IsWindowVisible.argtypes = [w.HWND]
+u.GetWindowTextW.argtypes = [w.HWND,w.LPWSTR,c.c_int]
 pointer = w.POINT(); u.GetCursorPos(c.byref(pointer))
 p = subprocess.Popen([str(root / 'dist/Luma/Luma.exe')], env={**os.environ, 'LUMA_DATA': str(out), 'LUMA_TRACE_FRAMES': '1'}, cwd=root)
 hwnd, last_pointer = None, None
 try:
     deadline = time.monotonic() + 6
     while time.monotonic() < deadline:
-        h = u.FindWindowW(None, 'Luma')
+        handles=[]
+        @c.WINFUNCTYPE(w.BOOL,w.HWND,w.LPARAM)
+        def enumerate_window(handle,_):
+            pid=w.DWORD();u.GetWindowThreadProcessId(handle,c.byref(pid))
+            text=c.create_unicode_buffer(128);u.GetWindowTextW(handle,text,128)
+            if pid.value==p.pid and text.value=='Luma':handles.append(handle)
+            return True
+        u.EnumWindows(enumerate_window,0)
+        h=handles[0] if handles else None
         pid = w.DWORD(); u.GetWindowThreadProcessId(h, c.byref(pid))
         if h and pid.value == p.pid and u.IsWindowVisible(h): hwnd = h; break
         time.sleep(.05)

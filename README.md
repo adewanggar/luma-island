@@ -1,4 +1,4 @@
-# Luma 1.1.2
+# Luma 1.2.0
 
 Desktop notch untuk Windows, dibangun ulang memakai **Rust dan API Windows native** berdasarkan analisis MCP REA + Ghidra terhadap aplikasi referensi. Nama, ikon, dan ilustrasi kini memakai identitas **Luma**. Source utama ada di `src/native`; runtime aplikasi tidak memakai WPF, .NET, Electron, atau WebView.
 
@@ -11,6 +11,8 @@ Desktop notch untuk Windows, dibangun ulang memakai **Rust dan API Windows nativ
 Tutup versi WPF lama sebelum menggunakan Luma. Build lama diarsipkan di `analysis/legacy-releases`; prototipe C# ada di `analysis/wpf-prototype` dan bukan produk yang dikemas saat ini.
 
 Hover notch di tengah atas layar untuk membuka. Gunakan panah, titik halaman, roda mouse, tombol kiri/kanan, atau geser pada area kosong untuk berpindah halaman. Klik kanan atau ikon tray membuka pengaturan dan Exit.
+
+Tampilan 1.2.0 memakai satu permukaan hitam tanpa kartu besar: informasi musik sejajar dengan sampul, timer fokus di tengah, progres air berupa garis, dan daftar tugas memakai pemisah tipis. Navigasi tetap menggunakan titik halaman dan panah samping. Kontrol musik memakai ikon vektor sederhana; tombol play/pause berdiameter 34 px dan ikon previous/next setinggi 12 px, dengan area klik yang lebih luas daripada ikonnya.
 
 ## Gerakan dan performa
 
@@ -48,6 +50,8 @@ python analysis/benchmark_native.py
 ```
 
 Installer memakai Inno Setup dari `tools/innosetup/tools/ISCC.exe` atau PATH. `test.ps1` menjalankan unit test Rust, render lima halaman, antrean transisi, penyimpanan, input editor tugas di dalam notch, pengaturan air Win32 dan integrasi media melalui audio lokal senyap. Probe kontrol dan gerakan memakai Python; benchmark memerlukan `psutil`. Probe gerakan memindahkan pointer sebentar pada jendela uji dan mengembalikannya jika pengguna tidak memindahkannya sendiri.
+
+Setiap folder `LUMA_DATA` memiliki single-instance guard sendiri agar pengujian tidak mengambil alih aplikasi pengguna. Probe kontrol menggunakan pesan input sintetis pada proses uji dengan `LUMA_SYNTHETIC_INPUT=1`, tanpa menangkap atau memindahkan pointer sistem.
 
 Bukti mentah ada di folder `analysis/luma-verification-*`, `analysis/luma-motion-*`, dan `analysis/luma-memory-*`. `LUMA_TRACE_FRAMES=1` mengaktifkan pencatatan frame khusus diagnostik; penggunaan normal tidak menyimpan trace.
 

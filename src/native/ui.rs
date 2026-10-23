@@ -1,5 +1,10 @@
 use crate::{graphics::*, *};
 use chrono::{Datelike, Timelike};
+pub const OPEN_HEIGHT: f32 = 164.0;
+pub const MUSIC_SEEK_X: f32 = 110.0;
+pub const MUSIC_SEEK_WIDTH: f32 = 266.0;
+pub const SHELF_VISIBLE: usize = 4;
+const EDGE: u32 = 0xff222b38;
 pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
     r.clear();
     a.hits.clear();
@@ -17,7 +22,7 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
         150.0
     };
     let mut h = if a.expanded {
-        140.0
+        OPEN_HEIGHT
     } else if a.peek.is_some() {
         60.0
     } else if a.state.minimal {
@@ -127,7 +132,7 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
     }
     header(a, r);
     let page_clip = r.save();
-    r.clip(left, 0.0, w, 128.0);
+    r.clip(left, 32.0, w, 120.0);
     if let Some(t) = &a.transition {
         let progress = easing(t.start.elapsed().as_secs_f32() / 0.34);
         let from = t.from;
@@ -144,47 +149,47 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
         r,
         "",
         14.0,
-        62.0,
+        66.0,
         16.0,
         16.0,
-        0xff414149,
+        0xff30343e,
         Action::Page(-1),
     );
-    r.line(24.0, 66.0, 20.0, 70.0, WHITE, 1.5);
-    r.line(20.0, 70.0, 24.0, 74.0, WHITE, 1.5);
+    r.line(24.0, 70.0, 20.0, 74.0, WHITE, 1.5);
+    r.line(20.0, 74.0, 24.0, 78.0, WHITE, 1.5);
     button(
         a,
         r,
         "",
         387.0,
-        62.0,
+        66.0,
         16.0,
         16.0,
-        0xff414149,
+        0xff30343e,
         Action::Page(1),
     );
-    r.line(393.0, 66.0, 397.0, 70.0, WHITE, 1.5);
-    r.line(397.0, 70.0, 393.0, 74.0, WHITE, 1.5);
-    let mut dx = 179.5;
+    r.line(393.0, 70.0, 397.0, 74.0, WHITE, 1.5);
+    r.line(397.0, 74.0, 393.0, 78.0, WHITE, 1.5);
+    let mut x = (420.0 - 49.0) / 2.0;
     for i in 0..5 {
-        let dot_w = if a.page == i { 15.0 } else { 4.0 };
+        let width = if a.page == i { 15.0 } else { 4.0 };
         r.round_rect(
-            dx,
-            131.0,
-            dot_w,
+            x,
+            155.0,
+            width,
             3.5,
             1.75,
             if a.page == i { MINT } else { 0xff686874 },
             None,
         );
         a.hits.push(Hit {
-            x: left + dx - 2.0,
-            y: 126.0,
-            w: dot_w + 4.0,
+            x: left + x - 2.0,
+            y: 150.0,
+            w: width + 4.0,
             h: 12.0,
             action: Action::Dot(i),
         });
-        dx += dot_w + 4.5;
+        x += width + 4.5;
     }
     shared_header(a, r, w);
     r.restore(clip);
@@ -203,10 +208,9 @@ unsafe fn button(
 ) {
     r.round_rect(x, y, w, h, h / 2.0, color, None);
     if !text.is_empty() {
-        let width = text.chars().count() as f32 * 5.9;
-        r.text(
+        r.centered_text(
             text,
-            x + (w - width).max(6.0) / 2.0,
+            x + w / 2.0,
             y + (h - 17.0) / 2.0,
             w - 8.0,
             11.0,
@@ -223,21 +227,28 @@ unsafe fn button(
     });
 }
 unsafe fn header(a: &App, r: &mut Renderer) {
-    if a.page == 4 {
-        r.text("Todo", 15.0, 7.0, 60.0, 15.0, true, WHITE);
-        r.text("List", 52.0, 7.0, 45.0, 15.0, true, MINT);
-    } else {
-        r.text(
-            ["", "Focus", "Water", "Shelf", ""][a.page],
-            15.0,
-            7.0,
-            110.0,
-            15.0,
-            true,
-            if a.page == 2 { BLUE } else { WHITE },
-        );
-    }
+    let pose = motion::header_pose(a.window_width, a.state.minimal, a.lyrics);
+    let clip = r.save();
+    r.clip(
+        r.ox + 14.0,
+        5.0,
+        (pose.battery_x - 9.0 - r.ox - 14.0).clamp(0.0, 124.0),
+        25.0,
+    );
+    r.image("brand", 16.0, 8.0, 18.0, 18.0, 5.0);
+    r.text("Luma", 39.0, 7.0, 46.0, 13.0, true, WHITE);
+    r.centered_text(
+        ["Music", "Focus", "Water", "Files", "Tasks"][a.page],
+        110.0,
+        11.0,
+        42.0,
+        9.0,
+        false,
+        MINT,
+    );
+    r.restore(clip);
 }
+
 unsafe fn shared_header(a: &App, r: &mut Renderer, width: f32) {
     if a.state.minimal && width < 125.0 {
         return;
@@ -291,11 +302,10 @@ unsafe fn shared_header(a: &App, r: &mut Renderer, width: f32) {
             "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
         ];
         let date = format!(
-            "{} {:02} {} {}",
+            "{} {:02} {}",
             days[now.weekday().num_days_from_monday() as usize],
             now.day(),
-            months[now.month0() as usize],
-            now.year()
+            months[now.month0() as usize]
         );
         let alpha = (pose.progress.clamp(0.0, 1.0) * 255.0) as u32;
         let date_clip = r.save();
@@ -373,16 +383,48 @@ unsafe fn artwork(a: &App, r: &Renderer, x: f32, y: f32, size: f32) {
     );
 }
 unsafe fn music(a: &mut App, r: &mut Renderer) {
-    artwork(a, r, 22.0, 12.0, 62.0);
-    r.text(&a.media.title, 100.0, 37.0, 274.0, 15.0, true, WHITE);
-    r.text(&a.media.artist, 100.0, 57.0, 274.0, 11.0, false, DIM);
+    artwork(a, r, 36.0, 41.0, 58.0);
+    r.text(&a.media.title, 110.0, 39.0, 268.0, 15.0, true, WHITE);
+    r.text(&a.media.artist, 110.0, 63.0, 268.0, 10.5, false, DIM);
     let position = a.media.position();
+    let f = if a.media.duration > 0 {
+        position as f32 / a.media.duration as f32
+    } else {
+        0.0
+    };
+    r.round_rect(
+        MUSIC_SEEK_X,
+        90.0,
+        MUSIC_SEEK_WIDTH,
+        3.5,
+        1.75,
+        0xff292d35,
+        None,
+    );
+    if f > 0.0 {
+        r.round_rect(
+            MUSIC_SEEK_X,
+            90.0,
+            MUSIC_SEEK_WIDTH * f,
+            3.5,
+            1.75,
+            MINT,
+            None,
+        );
+    }
+    r.ellipse(
+        MUSIC_SEEK_X - 2.5 + MUSIC_SEEK_WIDTH * f,
+        89.0,
+        5.0,
+        5.0,
+        WHITE,
+    );
     r.text(
         &format_time(position / 1000),
-        43.0,
-        81.0,
-        54.0,
-        12.0,
+        MUSIC_SEEK_X,
+        98.0,
+        65.0,
+        8.5,
         false,
         DIM,
     );
@@ -391,230 +433,229 @@ unsafe fn music(a: &mut App, r: &mut Renderer) {
             "-{}",
             format_time(a.media.duration.saturating_sub(position) / 1000)
         ),
-        359.0,
-        81.0,
-        53.0,
-        12.0,
+        344.0,
+        98.0,
+        44.0,
+        8.5,
         false,
         DIM,
     );
-    r.round_rect(96.0, 89.0, 226.0, 4.0, 2.0, 0xff25252b, None);
-    let f = if a.media.duration > 0 {
-        position as f32 / a.media.duration as f32
-    } else {
-        0.0
-    };
-    if f > 0.0 {
-        r.round_rect(96.0, 89.0, 226.0 * f, 4.0, 2.0, MINT, None);
-    }
-    r.ellipse(93.0 + 226.0 * f, 88.0, 6.0, 6.0, WHITE);
     a.hits.push(Hit {
-        x: r.ox + 93.0,
-        y: 80.0,
-        w: 233.0,
-        h: 22.0,
+        x: r.ox + MUSIC_SEEK_X - 3.0,
+        y: 82.0,
+        w: MUSIC_SEEK_WIDTH + 6.0,
+        h: 21.0,
         action: Action::Seek,
     });
-    button(a, r, "••", 39.0, 104.0, 28.0, 25.0, 0, Action::ToggleLyrics);
-    r.round_rect(43.0, 110.0, 18.0, 11.0, 3.0, 0, Some(DIM));
-    r.line(48.0, 121.0, 46.0, 124.0, DIM, 1.0);
     button(
         a,
         r,
-        "◀◀",
-        146.0,
-        103.0,
-        33.0,
+        "Lyrics",
+        36.0,
+        116.0,
+        58.0,
         25.0,
         0,
-        Action::MediaPrevious,
+        Action::ToggleLyrics,
     );
+    button(a, r, "", 151.0, 111.0, 36.0, 34.0, 0, Action::MediaPrevious);
+    button(a, r, "", 235.0, 111.0, 36.0, 34.0, 0, Action::MediaNext);
+    for (cx, direction) in [(169.0, -1.0), (253.0, 1.0)] {
+        let back = cx - direction * 5.0;
+        r.triangle(
+            [(back, 122.0), (cx + direction * 4.0, 128.0), (back, 134.0)],
+            WHITE,
+        );
+        r.round_rect(
+            cx + direction * 5.0 - 1.0,
+            122.0,
+            2.0,
+            12.0,
+            0.75,
+            WHITE,
+            None,
+        );
+    }
     button(
         a,
         r,
-        if a.media.playing { "Ⅱ" } else { "▶" },
-        193.0,
-        102.0,
+        "",
+        194.0,
+        111.0,
         34.0,
-        27.0,
-        0,
+        34.0,
+        0xff24282a,
         Action::MediaPlay,
     );
-    button(a, r, "▶▶", 241.0, 103.0, 33.0, 25.0, 0, Action::MediaNext);
+    if a.media.playing {
+        r.round_rect(206.0, 122.0, 3.5, 12.0, 0.75, WHITE, None);
+        r.round_rect(213.0, 122.0, 3.5, 12.0, 0.75, WHITE, None);
+    } else {
+        r.triangle([(208.0, 121.5), (218.0, 128.0), (208.0, 134.5)], WHITE);
+    }
 }
 unsafe fn focus(a: &mut App, r: &mut Renderer) {
-    let color = if a.focus.mode == 0 { RED } else { MINT };
-    for i in 0..6 {
-        let rr = 40.0 - i as f32 * 1.2;
-        r.ellipse(
-            80.0 - rr,
-            74.0 - rr,
-            rr * 2.0,
-            rr * 2.0,
-            ((5 + i) as u32) << 24 | (color & 0xffffff),
-        );
-    }
-    r.ring(
-        80.0,
-        74.0,
-        32.0,
-        a.focus.seconds() as f32 / a.focus.duration() as f32,
-        color,
-        6.0,
-        false,
-    );
-    r.ring(80.0, 76.0, 18.0, 1.0, WHITE, 2.5, false);
-    r.line(80.0, 76.0, 80.0, 65.0, WHITE, 2.0);
-    r.line(75.0, 51.0, 85.0, 51.0, WHITE, 3.0);
-    r.line(80.0, 51.0, 80.0, 57.0, WHITE, 2.0);
-    r.text(
+    let accent = if a.focus.mode == 0 { 0xffbaa9ff } else { MINT };
+
+    r.centered_text(a.focus.label(), 210.0, 37.0, 190.0, 10.0, false, accent);
+    r.centered_text(
         &format_time(a.focus.seconds()),
-        225.0,
-        29.0,
-        116.0,
-        31.0,
+        210.0,
+        52.0,
+        170.0,
+        34.0,
         true,
         WHITE,
     );
-    r.text(a.focus.label(), 236.0, 68.0, 120.0, 11.0, false, DIM);
+    button(a, r, "Break", 36.0, 58.0, 58.0, 28.0, 0, Action::FocusShort);
     button(
         a,
         r,
-        "↻",
-        319.0,
-        38.0,
-        24.0,
-        24.0,
-        0xff24242c,
-        Action::FocusReset,
-    );
-    button(
-        a,
-        r,
-        "Short Break",
-        144.0,
-        92.0,
-        86.0,
+        if a.focus.running { "Pause" } else { "Start" },
+        324.0,
+        58.0,
+        58.0,
         28.0,
-        0xff202028,
-        Action::FocusShort,
-    );
-    button(
-        a,
-        r,
-        if a.focus.running { "Ⅱ" } else { "▶" },
-        238.0,
-        92.0,
-        55.0,
-        28.0,
-        color,
+        0xff344737,
         Action::FocusToggle,
     );
+    button(a, r, "Focus", 26.0, 103.0, 64.0, 21.0, 0, Action::FocusWork);
     button(
         a,
         r,
-        "Focus Time",
-        301.0,
-        92.0,
-        85.0,
-        28.0,
-        0xff202028,
-        Action::FocusWork,
+        "Reset",
+        336.0,
+        103.0,
+        52.0,
+        21.0,
+        0,
+        Action::FocusReset,
+    );
+    let f = 1.0 - a.focus.seconds() as f32 / a.focus.duration() as f32;
+    r.round_rect(108.0, 108.0, 198.0, 4.0, 2.0, 0xff2a3040, None);
+    if f > 0.0 {
+        r.round_rect(108.0, 108.0, 198.0 * f, 4.0, 2.0, accent, None);
+    }
+    r.centered_text(
+        &format!("Cycle {} of 4", a.focus.sessions % 4 + 1),
+        210.0,
+        117.0,
+        160.0,
+        8.5,
+        false,
+        DIM,
     );
 }
+
 unsafe fn water(a: &mut App, r: &mut Renderer) {
     let ml = a.state.water_today();
     let f = (ml as f32 / a.state.goal_ml as f32).min(1.0);
+
     r.text(
         &format!("{:.1}", ml as f32 / 1000.0),
-        44.0,
+        36.0,
+        40.0,
+        68.0,
         28.0,
-        65.0,
-        30.0,
         true,
         WHITE,
     );
     r.text(
         &format!("/ {:.1} L", a.state.goal_ml as f32 / 1000.0),
-        105.0,
-        44.0,
-        80.0,
-        12.0,
+        104.0,
+        59.0,
+        82.0,
+        11.0,
         false,
         DIM,
     );
     button(
         a,
         r,
-        "●",
-        162.0,
-        37.0,
-        34.0,
-        20.0,
+        if a.state.water_reminders { "On" } else { "Off" },
+        142.0,
+        39.0,
+        38.0,
+        18.0,
         if a.state.water_reminders {
-            0xff1b91c6
+            0xff254f48
         } else {
-            0xff33333b
+            0xff2b303d
         },
         Action::WaterToggle,
     );
     r.text(
-        &format!(
-            "Today · {}% · {}",
-            (f * 100.0) as u32,
-            if f >= 1.0 {
-                "Goal reached".into()
-            } else {
-                format!("Next {}", a.state.next_water.format("%H:%M"))
-            }
-        ),
-        44.0,
-        65.0,
-        158.0,
-        10.5,
+        &if f >= 1.0 {
+            "Daily goal reached".into()
+        } else {
+            format!("Next reminder {}", a.state.next_water.format("%H:%M"))
+        },
+        36.0,
+        80.0,
+        160.0,
+        9.0,
         false,
         DIM,
     );
-    r.round_rect(44.0, 83.0, 152.0, 4.0, 2.0, 0xff25252b, None);
-    if f > 0.0 {
-        r.round_rect(44.0, 83.0, 152.0 * f, 4.0, 2.0, BLUE, None);
-    }
     button(
         a,
         r,
-        "♦ Drink",
-        44.0,
-        98.0,
-        64.0,
-        26.0,
-        0xff124960,
+        "Drink",
+        36.0,
+        103.0,
+        70.0,
+        24.0,
+        0xff234d5a,
         Action::Drink,
     );
     button(
         a,
         r,
         "Settings",
-        114.0,
-        98.0,
-        82.0,
-        26.0,
-        0xff202028,
+        112.0,
+        103.0,
+        76.0,
+        24.0,
+        0,
         Action::WaterSettings,
     );
-    r.rect(208.0, 27.0, 1.0, 93.0, 0xff202028);
-    button(a, r, "••", 352.0, 32.0, 23.0, 16.0, 0, Action::WaterView);
+    r.text(
+        if a.water_view {
+            "Hourly"
+        } else {
+            "Daily target"
+        },
+        218.0,
+        45.0,
+        100.0,
+        9.0,
+        true,
+        DIM,
+    );
+    r.centered_text(
+        &format!("{}%", (f * 100.0) as u32),
+        366.0,
+        40.0,
+        64.0,
+        21.0,
+        true,
+        BLUE,
+    );
+    r.line(201.0, 42.0, 201.0, 128.0, 0xff20232b, 1.0);
     if !a.water_view {
-        r.ring(292.0, 78.0, 33.0, f, BLUE, 6.0, true);
+        r.round_rect(218.0, 86.0, 164.0, 5.0, 2.5, 0xff272e37, None);
+        if f > 0.0 {
+            r.round_rect(218.0, 86.0, 164.0 * f, 5.0, 2.5, BLUE, None);
+        }
         r.text(
-            &format!("{}", (f * 100.0) as u32),
-            277.0,
-            55.0,
-            80.0,
-            28.0,
-            true,
-            WHITE,
+            &format!("{} ml to go", a.state.goal_ml.saturating_sub(ml)),
+            218.0,
+            107.0,
+            110.0,
+            9.0,
+            false,
+            DIM,
         );
-        r.text("♦ %", 282.0, 88.0, 60.0, 10.0, false, BLUE);
     } else {
         let hours = a.state.hourly_water();
         let max = hours
@@ -626,94 +667,100 @@ unsafe fn water(a: &mut App, r: &mut Renderer) {
         let start = Local::now().hour().saturating_sub(10);
         for i in 0..12 {
             let hour = (start + i) % 24;
-            let h = hours[hour as usize] as f32 / max as f32 * 50.0;
+            let h = hours[hour as usize] as f32 / max as f32 * 39.0;
             if h > 0.0 {
-                r.round_rect(220.0 + i as f32 * 10.0, 106.0 - h, 7.0, h, 3.0, BLUE, None);
+                r.round_rect(218.0 + i as f32 * 13.5, 102.0 - h, 9.0, h, 3.0, BLUE, None);
             }
         }
-        r.line(216.0, 107.0, 338.0, 107.0, 0xff346083, 1.0);
-        r.text(&max.to_string(), 344.0, 49.0, 39.0, 9.0, false, DIM);
-        r.text(&(max / 2).to_string(), 344.0, 75.0, 39.0, 9.0, false, DIM);
-        r.text("0 ml", 344.0, 100.0, 39.0, 9.0, false, DIM);
-        for i in 0..3 {
-            r.text(
-                &format!("{:02}", (start + i * 4) % 24),
-                220.0 + i as f32 * 40.0,
-                112.0,
-                25.0,
-                9.0,
-                false,
-                DIM,
-            );
-        }
-    }
-}
-unsafe fn shelf(a: &mut App, r: &mut Renderer) {
-    if a.state.shelf.is_empty() {
-        r.round_rect(44.0, 33.0, 336.0, 90.0, 16.0, 0xff07070a, Some(0xff3b3b44));
-        r.image("brand", 192.0, 41.0, 32.0, 32.0, 7.0);
-        r.text("Drop files here", 164.0, 78.0, 150.0, 12.0, false, WHITE);
+        r.line(216.0, 103.0, 382.0, 103.0, 0xff324355, 1.0);
         r.text(
-            "Drag out anytime · click to open",
-            135.0,
-            100.0,
-            240.0,
-            9.0,
+            &format!("{:02}:00 — {:02}:00", start, (start + 11) % 24),
+            218.0,
+            112.0,
+            110.0,
+            8.5,
             false,
             DIM,
         );
-        a.hits.push(Hit {
-            x: r.ox + 44.0,
-            y: 33.0,
-            w: 336.0,
-            h: 90.0,
-            action: Action::ShelfAdd,
-        });
-        return;
     }
     button(
         a,
         r,
-        "Clear",
-        65.0,
-        9.0,
-        42.0,
-        17.0,
-        0xff22222b,
-        Action::ShelfClear,
+        if a.water_view { "Goal" } else { "Chart" },
+        330.0,
+        110.0,
+        56.0,
+        18.0,
+        0,
+        Action::WaterView,
     );
-    for slot in 0..5 {
+}
+
+unsafe fn shelf(a: &mut App, r: &mut Renderer) {
+    if a.state.shelf.is_empty() {
+        r.image("brand", 30.0, 55.0, 38.0, 38.0, 9.0);
+        r.text("Drop files here", 80.0, 49.0, 215.0, 14.0, true, WHITE);
+        r.text(
+            "Drag out or click to open.",
+            80.0,
+            75.0,
+            214.0,
+            10.0,
+            false,
+            DIM,
+        );
+        a.hits.push(Hit {
+            x: r.ox + 14.0,
+            y: 34.0,
+            w: 392.0,
+            h: 98.0,
+            action: Action::ShelfAdd,
+        });
+        button(
+            a,
+            r,
+            "Add files",
+            298.0,
+            64.0,
+            88.0,
+            28.0,
+            0,
+            Action::ShelfAdd,
+        );
+        return;
+    }
+    for slot in 0..SHELF_VISIBLE {
         let i = a.shelf_scroll + slot;
         if i >= a.state.shelf.len() {
             break;
         }
         let path = PathBuf::from(&a.state.shelf[i]);
-        let x = 44.0 + slot as f32 * 67.0;
+        let x = 24.0 + slot as f32 * 74.0;
         let folder = path.is_dir();
         r.round_rect(
-            x + 9.0,
-            39.0,
+            x + 7.0,
             44.0,
-            43.0,
-            9.0,
-            if folder { 0xffdaa345 } else { 0xff143b48 },
+            44.0,
+            40.0,
+            10.0,
+            if folder { 0xff9a7139 } else { 0xff244757 },
             None,
         );
-        r.text(
+        r.centered_text(
             if folder { "▰" } else { "≡" },
-            x + 18.0,
-            43.0,
-            30.0,
-            26.0,
+            x + 29.0,
+            47.0,
+            36.0,
+            25.0,
             true,
             WHITE,
         );
         r.text(
             &path.file_name().unwrap_or_default().to_string_lossy(),
             x,
-            89.0,
-            63.0,
-            10.0,
+            92.0,
+            65.0,
+            9.5,
             true,
             WHITE,
         );
@@ -722,27 +769,49 @@ unsafe fn shelf(a: &mut App, r: &mut Renderer) {
         } else {
             std::fs::metadata(&path)
                 .map(|m| {
-                    let n = m.len();
-                    if n < 1024 {
-                        format!("{} B", n)
-                    } else if n < 1048576 {
-                        format!("{:.1} KB", n as f32 / 1024.0)
+                    if m.len() < 1024 {
+                        format!("{} B", m.len())
+                    } else if m.len() < 1048576 {
+                        format!("{:.1} KB", m.len() as f32 / 1024.0)
                     } else {
-                        format!("{:.1} MB", n as f32 / 1048576.0)
+                        format!("{:.1} MB", m.len() as f32 / 1048576.0)
                     }
                 })
                 .unwrap_or_else(|_| "Missing".into())
         };
-        r.text(&size, x, 104.0, 63.0, 9.0, false, DIM);
+        r.text(&size, x, 109.0, 65.0, 8.5, false, DIM);
         a.hits.push(Hit {
             x: r.ox + x,
-            y: 33.0,
-            w: 64.0,
-            h: 90.0,
+            y: 39.0,
+            w: 66.0,
+            h: 87.0,
             action: Action::ShelfOpen(i),
         });
     }
+    button(
+        a,
+        r,
+        "Add",
+        326.0,
+        53.0,
+        64.0,
+        25.0,
+        0xff263c3d,
+        Action::ShelfAdd,
+    );
+    button(
+        a,
+        r,
+        "Clear",
+        326.0,
+        89.0,
+        64.0,
+        25.0,
+        0xff202b3a,
+        Action::ShelfClear,
+    );
 }
+
 unsafe fn todo(a: &mut App, r: &mut Renderer) {
     let today = Local::now().date_naive();
     let done = a
@@ -757,37 +826,50 @@ unsafe fn todo(a: &mut App, r: &mut Renderer) {
         .iter()
         .filter(|t| t.done_at.is_none() || t.done_at.is_some_and(|d| d.date_naive() == today))
         .count();
+
+    r.text("Tasks today", 36.0, 41.0, 140.0, 9.0, true, DIM);
     r.text(
-        &format!("{done}/{all}"),
-        44.0,
-        27.0,
-        145.0,
-        32.0,
+        &format!("{done} complete"),
+        36.0,
+        57.0,
+        158.0,
+        21.0,
         true,
         WHITE,
     );
-    r.text("Task Done Today", 44.0, 67.0, 150.0, 11.0, false, DIM);
+    r.round_rect(36.0, 91.0, 138.0, 3.0, 1.5, 0xff29313d, None);
+    if all > 0 && done > 0 {
+        r.round_rect(
+            36.0,
+            91.0,
+            138.0 * done as f32 / all as f32,
+            3.0,
+            1.5,
+            MINT,
+            None,
+        );
+    }
     button(
         a,
         r,
-        "+ Add Task",
-        41.0,
-        93.0,
-        73.0,
-        28.0,
-        0xff202028,
+        "+ Add task",
+        36.0,
+        104.0,
+        78.0,
+        23.0,
+        0xff234638,
         Action::TodoAdd,
     );
     if !a.state.todos.is_empty() {
         button(
             a,
             r,
-            "Edit Task",
+            "Edit",
             120.0,
-            93.0,
+            104.0,
             66.0,
-            28.0,
-            0xff202028,
+            23.0,
+            0,
             Action::TodoEdit(a.todo_scroll.min(a.state.todos.len() - 1)),
         );
     }
@@ -795,10 +877,18 @@ unsafe fn todo(a: &mut App, r: &mut Renderer) {
         inline_todo(a, r);
         return;
     }
+
     if a.state.todos.is_empty() {
-        r.round_rect(196.0, 32.0, 180.0, 96.0, 18.0, 0xff121218, None);
-        r.text("☷", 266.0, 44.0, 50.0, 32.0, false, DIM);
-        r.text("No tasks yet.", 248.0, 92.0, 120.0, 11.0, false, DIM);
+        r.centered_text("No tasks yet.", 304.0, 61.0, 182.0, 12.0, true, WHITE);
+        r.centered_text(
+            "Add a task to get started.",
+            304.0,
+            87.0,
+            182.0,
+            9.0,
+            false,
+            DIM,
+        );
     } else {
         for row in 0..3 {
             let i = a.todo_scroll + row;
@@ -806,58 +896,50 @@ unsafe fn todo(a: &mut App, r: &mut Renderer) {
                 break;
             }
             let t = &a.state.todos[i];
-            let y = 33.0 + row as f32 * 31.0;
+            let y = 38.0 + row as f32 * 30.0;
             let completed = t.done_at.is_some();
-            r.round_rect(
-                202.0,
-                y,
-                175.0,
-                28.0,
-                9.0,
-                if completed { 0xff173529 } else { 0xff1b1b24 },
-                None,
-            );
+            r.line(208.0, y + 28.0, 398.0, y + 28.0, 0xff20232b, 1.0);
             r.ring(
-                216.0,
-                y + 14.0,
-                6.0,
+                220.0,
+                y + 13.5,
+                5.5,
                 if completed { 1.0 } else { 0.0 },
                 MINT,
-                2.0,
+                1.5,
                 false,
             );
             if completed {
-                r.line(213.0, y + 14.0, 216.0, y + 17.0, WHITE, 1.0);
-                r.line(216.0, y + 17.0, 220.0, y + 11.0, WHITE, 1.0);
+                r.line(217.0, y + 13.0, 220.0, y + 16.0, WHITE, 1.0);
+                r.line(220.0, y + 16.0, 224.0, y + 10.0, WHITE, 1.0);
             }
             r.text(
                 &t.title,
-                229.0,
-                y + 5.0,
-                141.0,
-                11.0,
+                232.0,
+                y + 4.0,
+                160.0,
+                10.5,
                 false,
                 if completed { DIM } else { WHITE },
             );
             a.hits.push(Hit {
-                x: r.ox + 202.0,
+                x: r.ox + 208.0,
                 y,
                 w: 24.0,
-                h: 28.0,
+                h: 27.0,
                 action: Action::TodoToggle(i),
             });
             a.hits.push(Hit {
-                x: r.ox + 227.0,
+                x: r.ox + 232.0,
                 y,
-                w: 151.0,
-                h: 28.0,
+                w: 166.0,
+                h: 27.0,
                 action: Action::TodoEdit(i),
             });
         }
     }
 }
+
 unsafe fn inline_todo(a: &mut App, r: &mut Renderer) {
-    r.round_rect(196.0, 32.0, 182.0, 96.0, 18.0, 0xff17171c, None);
     let editor = a.todo_editor.as_ref().unwrap();
     for field in 0..2 {
         let f = &editor.fields[field];
@@ -873,7 +955,7 @@ unsafe fn inline_todo(a: &mut App, r: &mut Renderer) {
             170.0,
             25.0,
             10.0,
-            0xff242428,
+            0xff1c2633,
             if focused {
                 Some(if editor.error.is_empty() {
                     0xffd6d6dc
@@ -945,7 +1027,7 @@ unsafe fn inline_todo(a: &mut App, r: &mut Renderer) {
         });
     }
     if !editor.error.is_empty() {
-        r.text(&editor.error, 44.0, 79.0, 148.0, 9.0, false, RED);
+        r.text(&editor.error, 26.0, 79.0, 158.0, 8.5, false, RED);
     }
     button(
         a,
@@ -996,7 +1078,7 @@ unsafe fn lyrics(a: &mut App, r: &mut Renderer) {
         0xff22222a,
         Action::MediaPlay,
     );
-    r.rect(251.0, 15.0, 1.0, 108.0, 0xff25252b);
+    r.rect(251.0, 35.0, 1.0, 114.0, EDGE);
     if a.media.lyrics.is_empty() {
         r.text(&a.media.lyric_status, 265.0, 47.0, 233.0, 12.0, false, DIM);
         a.hits.push(Hit {
@@ -1015,7 +1097,7 @@ unsafe fn lyrics(a: &mut App, r: &mut Renderer) {
         .rposition(|l| l.millis <= a.media.position())
         .unwrap_or(0);
     let start = (current as i32 - 1 + a.lyric_scroll).max(0) as usize;
-    for row in 0..4 {
+    for row in 0..5 {
         let i = start + row;
         if i >= a.media.lyrics.len() {
             break;
@@ -1023,7 +1105,7 @@ unsafe fn lyrics(a: &mut App, r: &mut Renderer) {
         r.text(
             &a.media.lyrics[i].text,
             265.0,
-            15.0 + row as f32 * 29.0,
+            39.0 + row as f32 * 23.0,
             230.0,
             15.0,
             true,
@@ -1031,9 +1113,9 @@ unsafe fn lyrics(a: &mut App, r: &mut Renderer) {
         );
         a.hits.push(Hit {
             x: r.ox + 263.0,
-            y: 12.0 + row as f32 * 29.0,
+            y: 36.0 + row as f32 * 23.0,
             w: 236.0,
-            h: 28.0,
+            h: 23.0,
             action: Action::Lyric(i),
         });
     }

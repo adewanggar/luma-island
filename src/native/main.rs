@@ -164,6 +164,7 @@ pub struct App {
     pub last_minute: u32,
     pub dialog: HWND,
     pub preview: bool,
+    pub synthetic_input: bool,
     pub current_art: usize,
     pub tray_icon: HICON,
     pub fullscreen: bool,
@@ -219,6 +220,7 @@ impl App {
             last_minute: Local::now().minute(),
             dialog: null_mut(),
             preview,
+            synthetic_input: std::env::var_os("LUMA_SYNTHETIC_INPUT").is_some(),
             current_art: 0,
             tray_icon: null_mut(),
             fullscreen: false,
@@ -259,7 +261,7 @@ impl App {
                 start: Instant::now(),
                 duration: Duration::from_millis(380),
                 from,
-                to: (if self.lyrics { 520.0 } else { 420.0 }, 140.0),
+                to: (if self.lyrics { 520.0 } else { 420.0 }, ui::OPEN_HEIGHT),
                 closing: false,
             });
             self.animate();
@@ -343,6 +345,10 @@ impl App {
         color: u32,
         water: bool,
     ) {
+        // Keep synthetic control runs independent of system volume/language/power overlays.
+        if self.synthetic_input {
+            return;
+        }
         if !self.dialog.is_null() || (self.page == 4 && self.todo_editor.is_some()) {
             return;
         }
@@ -378,7 +384,7 @@ impl App {
             Action::MediaNext => self.send(Command::Next),
             Action::Seek => {
                 let left = (640.0 - self.window_width) / 2.0;
-                let value = ((x - left - 96.0) / 226.0).clamp(0.0, 1.0);
+                let value = ((x - left - ui::MUSIC_SEEK_X) / ui::MUSIC_SEEK_WIDTH).clamp(0.0, 1.0);
                 self.send(Command::Seek((self.media.duration as f32 * value) as u64));
             }
             Action::ToggleLyrics => {
@@ -721,7 +727,7 @@ impl App {
                 self.draw();
             }
             103 => {
-                MessageBoxW(self.hwnd,wide("Luma 1.1.2\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
+                MessageBoxW(self.hwnd,wide("Luma 1.2.0\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
             }
             104 => {
                 PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
@@ -900,7 +906,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                         hwndTrack: hwnd,
                         dwHoverTime: 0,
                     };
-                    TrackMouseEvent(&mut track);
+                    if !a.synthetic_input {
+                        TrackMouseEvent(&mut track);
+                    }
                     a.hover = true;
                     a.open();
                 }
@@ -936,10 +944,14 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
             WM_LBUTTONDOWN => {
                 a.mouse_down = Some((x, y, a.hit(x, y)));
                 a.drag_started = false;
-                SetCapture(hwnd);
+                if !a.synthetic_input {
+                    SetCapture(hwnd);
+                }
             }
             WM_LBUTTONUP => {
-                ReleaseCapture();
+                if !a.synthetic_input {
+                    ReleaseCapture();
+                }
                 if let Some((sx, sy, action)) = a.mouse_down.take() {
                     if (x - sx).abs() + (y - sy).abs() < 10.0 {
                         if let Some(action) = action {
@@ -982,7 +994,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                             a.todo_scroll.saturating_sub(1)
                         };
                         a.draw();
-                    } else if a.page == 3 && a.expanded && a.state.shelf.len() > 5 {
+                    } else if a.page == 3 && a.expanded && a.state.shelf.len() > ui::SHELF_VISIBLE {
                         a.shelf_scroll = if delta < 0 {
                             (a.shelf_scroll + 1).min(a.state.shelf.len() - 1)
                         } else {
@@ -1137,7 +1149,15 @@ unsafe fn run() -> Result<(), String> {
                 .join("analysis/luma-preview"),
         );
     }
-    let mutex = CreateMutexW(null(), 0, wide("Luma.SingleInstance").as_ptr());
+    let mutex_name = if let Some(data) = std::env::var_os("LUMA_DATA") {
+        use std::hash::{Hash, Hasher};
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        data.hash(&mut hash);
+        format!("Luma.Profile.{:016x}", hash.finish())
+    } else {
+        "Luma.SingleInstance".into()
+    };
+    let mutex = CreateMutexW(null(), 0, wide(mutex_name).as_ptr());
     if GetLastError() == ERROR_ALREADY_EXISTS {
         if !mutex.is_null() {
             CloseHandle(mutex);

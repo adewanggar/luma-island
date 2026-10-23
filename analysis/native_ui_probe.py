@@ -14,22 +14,28 @@ u.SendMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
 u.SendMessageW.restype = w.LPARAM
 u.PostMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
 u.SetWindowTextW.argtypes = [w.HWND, w.LPCWSTR]
+u.GetWindowTextW.argtypes = [w.HWND,w.LPWSTR,c.c_int]
 u.GetWindowRect.argtypes = [w.HWND, c.POINTER(w.RECT)]
 u.IsWindowVisible.argtypes = [w.HWND]
 u.SetProcessDPIAware()
-saved_pointer = w.POINT()
-u.GetCursorPos(c.byref(saved_pointer))
-parked_pointer = None
 
 app, root = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
 root.mkdir(parents=True, exist_ok=True)
-process = subprocess.Popen([str(app)], env={**os.environ, 'LUMA_DATA': str(root)}, cwd=app.parent)
+process = subprocess.Popen([str(app)], env={**os.environ, 'LUMA_DATA': str(root), 'LUMA_SYNTHETIC_INPUT': '1'}, cwd=app.parent)
 results = []
 
 def find(title):
     until = time.monotonic() + 5
     while time.monotonic() < until:
-        h = u.FindWindowW(None, title)
+        matches=[]
+        @c.WINFUNCTYPE(w.BOOL,w.HWND,w.LPARAM)
+        def enumerate_window(handle,_):
+            pid=w.DWORD();u.GetWindowThreadProcessId(handle,c.byref(pid))
+            text=c.create_unicode_buffer(256);u.GetWindowTextW(handle,text,256)
+            if pid.value==process.pid and text.value==title:matches.append(handle)
+            return True
+        u.EnumWindows(enumerate_window,0)
+        h=matches[0] if matches else None
         owner = w.DWORD()
         u.GetWindowThreadProcessId(h, c.byref(owner))
         if h and owner.value == process.pid and u.IsWindowVisible(h) and (title == 'Luma' or u.GetDlgItem(h, 201)):
@@ -75,11 +81,12 @@ try:
     hwnd = find('Luma')
     rect = w.RECT()
     u.GetWindowRect(hwnd, c.byref(rect))
-    parked_pointer = ((rect.left + rect.right) // 2, 15)
-    u.SetCursorPos(*parked_pointer)
-    page(4)
+    hover()
+    click(343,155)
+    time.sleep(.4)
     click(185, 107)
     assert not u.FindWindowW(None, 'Add task — Luma')
+    results.append('PASS page dots select the inline task page')
     type_inline('Inline controls 🎧')
     send(hwnd,0x100,0x9)
     type_inline('23:59')
@@ -103,10 +110,11 @@ try:
     assert len(state()['Todos'])==1
     results.append('PASS inline Cancel discards the draft')
     hover()
-    click(326, 47)
+    click(330, 52)
     assert state()['Todos'][-1]['DoneAt'] is not None
     results.append('PASS complete task through native notch hit testing')
-    page(-2)
+    click(315,155)
+    time.sleep(.4)
     click(264, 111)
     dialog = find('Water settings — Luma')
     for field, value in [(110, '450'), (111, '2500'), (112, '8'), (113, '18')]:
@@ -128,7 +136,3 @@ finally:
     except subprocess.TimeoutExpired:
         process.terminate()
         process.wait(5)
-    current = w.POINT()
-    u.GetCursorPos(c.byref(current))
-    if parked_pointer == (current.x, current.y):
-        u.SetCursorPos(saved_pointer.x, saved_pointer.y)

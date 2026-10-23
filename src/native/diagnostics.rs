@@ -112,7 +112,7 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
                 start: Instant::now() - Duration::from_millis(elapsed),
                 duration: Duration::from_millis(380),
                 from: (150.0, 30.0),
-                to: (420.0, 140.0),
+                to: (420.0, ui::OPEN_HEIGHT),
                 closing: false,
             });
             a.draw();

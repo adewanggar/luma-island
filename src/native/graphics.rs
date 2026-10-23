@@ -244,6 +244,26 @@ impl Renderer {
         GdipFillEllipse(self.g, b, x + self.ox, y + self.oy, w, h);
         GdipDeleteBrush(b);
     }
+    pub unsafe fn triangle(&self, points: [(f32, f32); 3], color: u32) {
+        let mut path = null_mut();
+        GdipCreatePath(0, &mut path);
+        for i in 0..3 {
+            let (x, y) = points[i];
+            let (next_x, next_y) = points[(i + 1) % 3];
+            GdipAddPathLine(
+                path,
+                x + self.ox,
+                y + self.oy,
+                next_x + self.ox,
+                next_y + self.oy,
+            );
+        }
+        GdipClosePathFigure(path);
+        let brush = Self::brush(color);
+        GdipFillPath(self.g, brush, path);
+        GdipDeleteBrush(brush);
+        GdipDeletePath(path);
+    }
     pub unsafe fn line(&self, x: f32, y: f32, x2: f32, y2: f32, color: u32, width: f32) {
         let p = Self::pen(color, width);
         GdipDrawLine(

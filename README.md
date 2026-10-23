@@ -1,4 +1,4 @@
-# Luma 1.3.2
+# Luma 1.3.3
 
 Desktop notch untuk Windows, dibangun ulang memakai **Rust dan API Windows native** berdasarkan analisis MCP REA + Ghidra terhadap aplikasi referensi. Nama, ikon, dan ilustrasi kini memakai identitas **Luma**. Source utama ada di `src/native`; runtime aplikasi tidak memakai WPF, .NET, Electron, atau WebView.
 
@@ -31,6 +31,8 @@ Tampilan 1.2.0 memakai satu permukaan hitam tanpa kartu besar: informasi musik s
 Angka pengukuran build final, metode, interval frame, dan perbandingan dengan binary asli tersedia di [laporan native](analysis/LUMA_NATIVE.md). Pengukuran frame adalah waktu pengiriman render ke Windows, bukan jaminan setiap frame tampil di monitor dalam semua kondisi.
 
 ## Fitur
+
+- Notifikasi USB dan drive dipasang/dilepas di notch; drive menampilkan hurufnya. Event berulang disaring dan burst digabung selama 900 ms. Perangkat yang sudah terpasang saat startup tidak memunculkan popup. Menggunakan [notifikasi perangkat Windows](https://learn.microsoft.com/en-us/windows/win32/devio/registering-for-device-notification), tanpa polling perangkat.
 
 - Musik Windows SMTC: judul, artis, sampul, play/pause, previous/next, seek, dan panel lirik LRCLIB.
 - Pomodoro: 25 menit fokus, 5 menit jeda pendek, 15 menit jeda panjang setelah empat sesi; pause, reset dan bunyi akhir.

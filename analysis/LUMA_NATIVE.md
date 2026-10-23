@@ -132,3 +132,9 @@ Enam regression test baru lulus: 100 pembaruan ketika tetap tersambung tidak mem
 
 EXE 1.3.2: 999,936 byte, SHA-256 `f23f24cfbd5cd889f93073d5a5152ecb0514ec180814b565fb7cc2d14db7c037`.
 Installer 1.3.2: 2,736,596 byte, SHA-256 `3b21198fe31bcc4f02331637e07c461bd67bf582bb60ce21d6f1b5869a929a3f`. Archive lulus; payload executable hasil ekstraksi identik dengan build yang diuji.
+
+## 1.3.3 — USB and drive notifications
+
+Added WM_DEVICECHANGE handling and a scoped GUID_DEVINTERFACE_USB_DEVICE registration. Volume broadcasts show drive letters; USB interface events show a generic USB status. A 900 ms burst window combines notifications and per-identifier state suppresses duplicates. No device polling or startup enumeration is used. Device identifiers stay in memory with a bounded cache. Query/remove messages are acknowledged without blocking device removal. Existing overlay suppression during editing/capture remains applicable.
+
+Validation: 36 Rust tests passed, including five device tests for native volume/USB payloads, duplicate events, reconnects, coalescing and short flaps. Existing 25 UI, 16 controls, 7 browser, 4 capture and 4 media checks passed (92 total). Clipboard integration skipped because the current clipboard could not be safely preserved. The final build additionally acknowledges WM_DEVICECHANGE with TRUE. Physical USB insertion/removal has not been tested in this session.

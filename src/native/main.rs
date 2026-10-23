@@ -2,6 +2,7 @@
 #![allow(non_snake_case)]
 mod capture;
 mod clipboard;
+mod devices;
 mod diagnostics;
 mod dialogs;
 mod dropfiles;
@@ -190,6 +191,7 @@ pub struct App {
     pub tray_icon: HICON,
     pub fullscreen: bool,
     pub network: network::Monitor,
+    pub devices: devices::Monitor,
     pub browser_active: bool,
     pub foreground_enabled: bool,
     pub last_foreground: HWND,
@@ -257,6 +259,7 @@ impl App {
             tray_icon: null_mut(),
             fullscreen: false,
             network: network::Monitor::new(network::snapshot()),
+            devices: devices::Monitor::default(),
             browser_active: false,
             foreground_enabled: !preview
                 && std::env::var("LUMA_TEST_FOREGROUND")
@@ -1179,6 +1182,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
             | WM_DROPFILES
             | WM_DROP_LIST
             | WM_NETWORK
+            | WM_DEVICECHANGE
             | WM_POWERBROADCAST
             | WM_CLIPBOARD_READY
             | WM_CLIPBOARDUPDATE
@@ -1216,7 +1220,12 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
         let y = ((l as u32 >> 16) as u16 as i16) as f32 / a.scale;
         match msg {
             WM_TIMER => {
-                if w == 4 {
+                if w == 5 {
+                    KillTimer(hwnd, 5);
+                    if let Some(message) = a.devices.flush() {
+                        a.show_peek("Devices", message, MINT, false);
+                    }
+                } else if w == 4 {
                     a.sample_network();
                 } else if w == 3 {
                     if a.page == 4 && a.todo_editor.is_some() {
@@ -1478,6 +1487,11 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                 let files = dropfiles::take_pending();
                 a.add_files(files);
             }
+            WM_DEVICECHANGE => {
+                if a.devices.receive(w, l) {
+                    SetTimer(hwnd, 5, 900, None);
+                }
+            }
             WM_NETWORK => {
                 if a.network.event() {
                     SetTimer(hwnd, 4, 350, None);
@@ -1501,7 +1515,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
             _ => {}
         }
     });
-    if msg == WM_POWERBROADCAST {
+    if msg == WM_POWERBROADCAST || msg == WM_DEVICECHANGE {
         1
     } else {
         0
@@ -1626,6 +1640,7 @@ unsafe fn run() -> Result<(), String> {
     } else {
         None
     };
+    let _device_watcher = devices::Watcher::start(hwnd);
     let _drop_target = dropfiles::register(hwnd);
     let power_notification =
         RegisterPowerSettingNotification(hwnd, &BRIGHTNESS_GUID, DEVICE_NOTIFY_WINDOW_HANDLE);

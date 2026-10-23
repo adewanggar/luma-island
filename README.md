@@ -1,4 +1,4 @@
-# Luma 1.3.1
+# Luma 1.3.2
 
 Desktop notch untuk Windows, dibangun ulang memakai **Rust dan API Windows native** berdasarkan analisis MCP REA + Ghidra terhadap aplikasi referensi. Nama, ikon, dan ilustrasi kini memakai identitas **Luma**. Source utama ada di `src/native`; runtime aplikasi tidak memakai WPF, .NET, Electron, atau WebView.
 
@@ -41,6 +41,8 @@ Angka pengukuran build final, metode, interval frame, dan perbandingan dengan bi
 - Capture: halaman ketujuh menyediakan Select area dan Full screen untuk PNG, serta Screen/Area untuk merekam MP4 H.264. Escape atau klik kanan membatalkan seleksi. Durasi dan titik merah tetap terlihat pada notch tertutup, termasuk mode minimal. Stop tersedia di notch, tray, serta Ctrl+Shift+R bila kombinasi tersebut tersedia. Keluar aplikasi menyelesaikan file MP4 yang sedang direkam.
 - Tray: startup Windows, mascot, minimal notch, About dan Exit.
 - Overlay volume, Caps Lock, bahasa keyboard, jaringan, charger/baterai, serta brightness jika perangkat melaporkannya. Bersembunyi saat aplikasi foreground memenuhi layar.
+
+Notifikasi jaringan hanya muncul ketika status tersambung/terputus berubah dan stabil selama 1.5 detik. Status awal dicatat tanpa popup. Event pembaruan adaptor/IP yang berulang digabungkan; validasi internet lokal/captive portal tidak dianggap sebagai sambungan baru. Pembacaan status yang gagal tidak dianggap sebagai putus koneksi. Pemantauan tidak menambah polling jaringan saat idle.
 
 Data ada di `%LOCALAPPDATA%\Luma\state.json`; `LUMA_DATA` menentukan folder lain. Pada penggunaan pertama, JSON prototipe di `%LOCALAPPDATA%\NusaRebuilt` dapat disalin secara logis ke Luma tanpa menimpa file lamanya. Data teks binary asli tidak diimpor otomatis.
 

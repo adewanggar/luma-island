@@ -10,6 +10,7 @@ mod graphics;
 mod media;
 mod model;
 mod motion;
+mod network;
 mod pixels;
 mod todo;
 mod ui;
@@ -188,6 +189,7 @@ pub struct App {
     pub current_art: usize,
     pub tray_icon: HICON,
     pub fullscreen: bool,
+    pub network: network::Monitor,
     pub browser_active: bool,
     pub foreground_enabled: bool,
     pub last_foreground: HWND,
@@ -254,6 +256,7 @@ impl App {
             current_art: 0,
             tray_icon: null_mut(),
             fullscreen: false,
+            network: network::Monitor::new(network::snapshot()),
             browser_active: false,
             foreground_enabled: !preview
                 && std::env::var("LUMA_TEST_FOREGROUND")
@@ -364,6 +367,29 @@ impl App {
     }
     pub unsafe fn animate(&self) {
         self.frame_clock.start();
+    }
+    pub unsafe fn sample_network(&mut self) {
+        match self.network.sample(network::snapshot(), Instant::now()) {
+            network::Update::Recheck => {
+                SetTimer(self.hwnd, 4, 500, None);
+            }
+            network::Update::Quiet => {
+                KillTimer(self.hwnd, 4);
+            }
+            network::Update::Changed(connected) => {
+                KillTimer(self.hwnd, 4);
+                self.show_peek(
+                    "Network",
+                    if connected {
+                        "Connected"
+                    } else {
+                        "Disconnected"
+                    },
+                    if connected { MINT } else { DIM },
+                    false,
+                );
+            }
+        }
     }
     pub unsafe fn open(&mut self) {
         self.closing = None;
@@ -997,7 +1023,7 @@ impl App {
                 self.draw();
             }
             103 => {
-                MessageBoxW(self.hwnd,wide("Luma 1.3.1\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
+                MessageBoxW(self.hwnd,wide("Luma 1.3.2\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
             }
             104 => {
                 PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
@@ -1190,7 +1216,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
         let y = ((l as u32 >> 16) as u16 as i16) as f32 / a.scale;
         match msg {
             WM_TIMER => {
-                if w == 3 {
+                if w == 4 {
+                    a.sample_network();
+                } else if w == 3 {
                     if a.page == 4 && a.todo_editor.is_some() {
                         a.draw();
                     } else {
@@ -1451,21 +1479,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                 a.add_files(files);
             }
             WM_NETWORK => {
-                use windows::Networking::Connectivity::*;
-                let profile = NetworkInformation::GetInternetConnectionProfile().ok();
-                let status = profile.and_then(|p| p.GetNetworkConnectivityLevel().ok());
-                a.show_peek(
-                    "Network",
-                    if status == Some(NetworkConnectivityLevel::InternetAccess) {
-                        "Connected"
-                    } else if status.is_none() {
-                        "Disconnected"
-                    } else {
-                        "No internet access"
-                    },
-                    MINT,
-                    false,
-                );
+                if a.network.event() {
+                    SetTimer(hwnd, 4, 350, None);
+                }
             }
             WM_POWERBROADCAST => {
                 if w == PBT_POWERSETTINGCHANGE as usize

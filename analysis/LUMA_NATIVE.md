@@ -119,3 +119,16 @@ Baseline gerakan normal: 327 frame, median 16.671 ms (**59.98 fps**), p95 19.344
 
 EXE 1.3.1: 998,912 byte, SHA-256 `4b52c89a62dbaf2072bebd965690a1ce22fe763e61528867c617c315f6fbc840`.
 Installer 1.3.1: 2,736,035 byte, SHA-256 `3a3c5cda38c9ccb692402636487b2a5701fcde10ba15b176004377d4048353eb`. Archive lulus dan executable hasil ekstraksi identik dengan build yang diuji.
+
+## Penyaringan notifikasi jaringan 1.3.2
+
+Penyebab popup Connected berulang adalah handler WM_NETWORK yang langsung menampilkan overlay untuk setiap NotifyIpInterfaceChange, tanpa menyimpan status sebelumnya. Event perubahan parameter adaptor/IP tidak selalu berarti koneksi baru. Status sekarang dibaca ulang dari profil koneksi aktif, dicatat sebagai baseline saat startup tanpa popup, dan dibandingkan dengan status sebelumnya. LocalAccess, captive portal dan InternetAccess dianggap sama-sama tersambung untuk notifikasi sambung/putus; perubahan validasi internet tidak menampilkan Connected baru. Perilaku profil jaringan dan frekuensi event dijelaskan pada [NetworkInformation Microsoft](https://learn.microsoft.com/en-us/uwp/api/windows.networking.connectivity.networkinformation).
+
+Event yang datang beruntun digabungkan melalui timer satu kali; kandidat perubahan harus stabil 1.5 detik sebelum menampilkan satu notifikasi. Event baru tidak terus menggeser deadline. Hasil query yang gagal/unknown tidak dianggap sebagai Disconnected. Timer dibatalkan ketika status sama, baseline terbentuk, query gagal, atau perubahan selesai; tidak ada tambahan polling jaringan saat idle.
+
+Enam regression test baru lulus: 100 pembaruan ketika tetap tersambung tidak memicu notifikasi, baseline unknown tetap senyap, putus/sambung stabil masing-masing hanya memberi satu notifikasi, gangguan singkat diabaikan, query gagal tidak menjadi putus, dan perubahan level validasi internet tidak dianggap sebagai sambungan baru. Skenario putus/sambung diuji dengan state sintetis; pengujian tidak mematikan adaptor atau mengubah koneksi pengguna.
+
+**87 pemeriksaan final lulus**: 31 unit, 25 UI/render/alur, 16 kontrol native, 7 foreground browser, 4 capture/codec dan 4 SMTC. Enam pemeriksaan clipboard native dilewati pada putaran ini karena format clipboard aktif tidak dapat dipertahankan dengan aman; hasil clipboard dari versi sebelumnya tetap terdokumentasi. Bukti final: `analysis/luma-verification-84bab27c07524fb5875515c4b922ee83`. Tidak mengukur ulang RAM/cadence untuk perubahan handler jaringan ini.
+
+EXE 1.3.2: 999,936 byte, SHA-256 `f23f24cfbd5cd889f93073d5a5152ecb0514ec180814b565fb7cc2d14db7c037`.
+Installer 1.3.2: 2,736,596 byte, SHA-256 `3b21198fe31bcc4f02331637e07c461bd67bf582bb60ce21d6f1b5869a929a3f`. Archive lulus; payload executable hasil ekstraksi identik dengan build yang diuji.

@@ -1,4 +1,4 @@
-# Luma 1.5.0
+# Luma 1.6.0
 
 Desktop notch untuk Windows, dibangun ulang memakai **Rust dan API Windows native** berdasarkan analisis MCP REA + Ghidra terhadap aplikasi referensi. Nama, ikon, dan ilustrasi kini memakai identitas **Luma**. Source utama ada di `src/native`; runtime aplikasi tidak memakai WPF, .NET, Electron, atau WebView.
 
@@ -55,7 +55,9 @@ Mikrofon diperiksa di worker setiap dua detik; download menggunakan notifikasi p
 
 ## Fitur
 
-- Pengaturan: buka **Luma Settings** dari Start Menu atau **Settings** di tray. Opsi startup Windows, animasi mata, notch minimal, notifikasi jaringan/USB, pengingat air dan clipboard tersedia di satu jendela. Tekan Save untuk menerapkan perubahan; Close membuang perubahan yang belum disimpan. Perintah portable: `Luma.exe --settings`. Launcher memakai instance Luma yang sudah berjalan.
+- Pengaturan menyatu di notch: klik **⚙** saat notch terbuka, **Luma Settings** di Start Menu, **Settings** di tray, atau ketik `>settings` di launcher. Notch melebar dengan animasi dan bounce ringan. Empat tab General, Features, Context dan Clipboard memuat semua opsi tanpa jendela tambahan. **Save** menerapkan pilihan; **Close / Esc** membuang perubahan yang belum disimpan. Shortcut portable: `Luma.exe --settings`.
+- Pilih fitur aktif di tab **Features**: Music, Focus, Water, Files, Tasks, Clipboard, Capture dan Quick Launcher. Halaman yang mati dilewati oleh swipe, panah dan titik navigasi. Semua halaman boleh dimatikan; tombol Settings tetap tersedia. Music menghentikan layanan medianya, Focus dijeda, pengingat Water/Tasks tidak ditampilkan dan Clipboard berhenti mengumpulkan riwayat saat fiturnya mati. Data tetap tersimpan. Hentikan rekaman sebelum menonaktifkan Capture.
+- Di tab **Context**, preview clipboard, kontrol mikrofon, indikator download dan mode minimal saat bermain game dapat diatur satu per satu. Di **Clipboard**, atur pengumpulan riwayat dan masa simpan; item pin tetap disimpan. **← / →** mengganti tab; **Tab**, **Space**, **Enter**, **Esc** mengoperasikan pengaturan melalui keyboard.
 
 - Idle mascot: dua mata oval sesekali menggantikan jam saat notch tertutup, melirik dan berkedip selama tujuh detik. Hover/notifikasi menghentikannya; nonaktifkan melalui Luma Mascot di tray. Tidak aktif pada mode garis browser atau saat merekam layar.
 

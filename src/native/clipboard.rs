@@ -46,6 +46,7 @@ enum Event {
     Error(String),
 }
 pub struct History {
+    pub suspended: bool,
     pub index: Index,
     pub scroll: usize,
     pub status: String,
@@ -271,6 +272,7 @@ impl History {
             }
         });
         let mut history = Self {
+            suspended: false,
             index,
             scroll: 0,
             status: String::new(),
@@ -286,7 +288,7 @@ impl History {
         history
     }
     pub fn changed(&self) {
-        if self.index.enabled {
+        if self.index.enabled && !self.suspended {
             unsafe {
                 if GetClipboardOwner() == self.owner as HWND {
                     return;
@@ -301,7 +303,7 @@ impl History {
             changed = true;
             match event {
                 Event::Read(entry) => {
-                    if self.index.enabled {
+                    if self.index.enabled && !self.suspended {
                         self.new_preview = Some(entry.clone());
                         self.index.insert(entry);
                         self.status.clear();

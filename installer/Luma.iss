@@ -1,8 +1,8 @@
 [Setup]
 AppId={{2F0517F5-0C8E-47DD-AC12-FF1EA80C36A8}
 AppName=Luma
-AppVersion=1.5.0
-AppVerName=Luma 1.5.0
+AppVersion=1.6.0
+AppVerName=Luma 1.6.0
 AppPublisher=Luma Desktop
 AppComments=Native desktop companion built with Rust
 DefaultDirName={localappdata}\Programs\Luma
@@ -30,7 +30,7 @@ AppMutex=Luma.SingleInstance
 WelcomeLabel1=Meet Luma.
 WelcomeLabel2=A small companion at the top of your screen.%n%nControl your music, keep track of tasks, and stay focused without leaving your desktop.%n%nClipboard history, screen capture, and quiet reminders are always close by.%n%nLet's get you set up.
 FinishedHeadingLabel=Luma is ready.
-FinishedLabel=Your desktop companion is installed.%n%nMove your pointer to the notch at the top of the screen to open Luma. Right-click its tray icon for settings.
+FinishedLabel=Your desktop companion is installed.%n%nMove your pointer to the notch at the top of the screen to open Luma. Use the gear in the notch or Luma Settings in Start to choose your features.
 SelectDirLabel3=Choose where Luma will live.
 SelectTasksLabel2=Make Luma part of your routine.
 ReadyLabel1=Ready when you are.

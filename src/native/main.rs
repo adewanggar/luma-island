@@ -95,6 +95,12 @@ pub fn log(message: &str) {
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
+    Settings,
+    SettingsTab(usize),
+    SettingsToggle(usize),
+    SettingsRetention,
+    SettingsSave,
+    SettingsClose,
     Page(i32),
     Dot(usize),
     MediaPlay,
@@ -221,6 +227,7 @@ pub struct App {
     pub context: context::Snapshot,
     pub context_status: String,
     pub launcher: Option<launcher::Session>,
+    pub settings: Option<settings::Session>,
     pub launcher_worker: Option<launcher::Worker>,
     pub launcher_favorites: Vec<launcher::Entry>,
     pub launcher_seq: u64,
@@ -253,7 +260,8 @@ impl App {
         GetSystemPowerStatus(&mut power);
         let volume = audio_endpoint();
         let last_volume = audio_volume(&volume);
-        let clipboard = clipboard::History::new(store.root.clone(), hwnd as isize);
+        let mut clipboard = clipboard::History::new(store.root.clone(), hwnd as isize);
+        clipboard.suspended = !state.pages[5];
         let capture = capture::Capture::new(store.root.clone());
         let launcher_favorites = launcher::load(&store.root);
         Ok(Self {
@@ -303,6 +311,7 @@ impl App {
             context: context::Snapshot::default(),
             context_status: String::new(),
             launcher: None,
+            settings: None,
             launcher_worker: None,
             launcher_favorites,
             launcher_seq: 0,
@@ -399,7 +408,7 @@ impl App {
         let class = String::from_utf16_lossy(&class[..n.max(0) as usize]);
         self.game_foreground = foreground::game_process(&path)
             || matches!(class.as_str(), "UnityWndClass" | "UnrealWindow");
-        self.game_active = self.state.context_aware && self.game_foreground;
+        self.game_active = self.state.context_feature(3) && self.game_foreground;
         if self.game_active && self.peek.is_some() {
             self.peek = None;
         }
@@ -460,6 +469,12 @@ impl App {
         }
     }
     pub unsafe fn open(&mut self) {
+        if self.settings.is_some() {
+            return;
+        }
+        if !self.state.pages[self.page] {
+            self.page = self.state.active_pages().first().copied().unwrap_or(0);
+        }
         self.microphone_notice.dismiss();
         self.eyes.update(false, Instant::now());
         self.closing = None;
@@ -483,7 +498,7 @@ impl App {
         self.draw();
     }
     pub unsafe fn collapse(&mut self) {
-        if self.launcher.is_some() {
+        if self.launcher.is_some() || self.settings.is_some() {
             return;
         }
         if !self.dialog.is_null()
@@ -516,6 +531,9 @@ impl App {
         self.draw();
     }
     pub unsafe fn navigate(&mut self, target: usize, direction: i32) {
+        if self.settings.is_some() || !self.state.pages[target % PAGE_COUNT] {
+            return;
+        }
         if self.launcher.take().is_some() {
             if let Some(worker) = &self.launcher_worker {
                 worker.cancel();
@@ -559,8 +577,16 @@ impl App {
         self.draw();
     }
     pub unsafe fn step_page(&mut self, delta: i32) {
-        let base = self.queued.map(|x| x.0).unwrap_or(self.page) as i32;
-        self.navigate((base + delta).rem_euclid(PAGE_COUNT as i32) as usize, delta);
+        let pages = self.state.active_pages();
+        if pages.is_empty() {
+            return;
+        }
+        let base = self.queued.map(|x| x.0).unwrap_or(self.page);
+        let index = pages.iter().position(|p| *p == base).unwrap_or(0) as i32;
+        self.navigate(
+            pages[(index + delta).rem_euclid(pages.len() as i32) as usize],
+            delta,
+        );
     }
     pub unsafe fn show_peek(
         &mut self,
@@ -571,6 +597,7 @@ impl App {
     ) {
         // Keep synthetic control runs independent of system volume/language/power overlays.
         if self.synthetic_input
+            || self.settings.is_some()
             || self.launcher.is_some()
             || self.game_active
             || self.capture.busy
@@ -640,6 +667,12 @@ impl App {
     }
     pub unsafe fn action(&mut self, action: Action, x: f32) {
         match action {
+            Action::Settings => settings::open(self),
+            Action::SettingsTab(tab) => settings::tab(self, tab),
+            Action::SettingsToggle(id) => settings::toggle(self, id),
+            Action::SettingsRetention => settings::retention(self),
+            Action::SettingsSave => settings::save(self),
+            Action::SettingsClose => settings::close(self),
             Action::LauncherQuery => launcher::focus(self, x),
             Action::LauncherRun(index) => launcher::execute(self, index),
             Action::LauncherPin(index) => launcher::pin(self, index),
@@ -845,6 +878,9 @@ impl App {
         );
     }
     pub unsafe fn begin_capture(&mut self, task: capture::Task, area: bool) {
+        if !self.state.pages[6] || self.settings.is_some() {
+            return;
+        }
         if self.capture.busy || self.capture.selecting || self.capture.recording() {
             return;
         }
@@ -911,6 +947,9 @@ impl App {
         self.animate();
     }
     pub unsafe fn add_files(&mut self, files: Vec<String>) {
+        if !self.state.pages[3] || self.settings.is_some() {
+            return;
+        }
         for path in files {
             if PathBuf::from(&path).exists()
                 && !self
@@ -931,7 +970,7 @@ impl App {
     pub unsafe fn poll_clipboard(&mut self) -> bool {
         let changed = self.clipboard.poll();
         if let Some(entry) = self.clipboard.new_preview.take() {
-            if self.state.context_aware
+            if self.state.context_feature(0)
                 && self.launcher.is_none()
                 && !self.expanded
                 && self.dialog.is_null()
@@ -1002,7 +1041,7 @@ impl App {
     }
     pub unsafe fn reconcile_context(&mut self) {
         let show_microphone = self.microphone_notice.show(
-            if self.state.context_aware {
+            if self.state.context_feature(1) {
                 self.context.microphone.as_ref()
             } else {
                 None
@@ -1011,6 +1050,7 @@ impl App {
             Instant::now(),
         );
         if !self.state.context_aware
+            || self.settings.is_some()
             || self.launcher.is_some()
             || self.game_active
             || self.capture.recording()
@@ -1065,7 +1105,12 @@ impl App {
                     self.microphone_notice.until.unwrap_or_else(Instant::now)
                 };
             }
-        } else if let Some(download) = self.context.download.clone() {
+        } else if let Some(download) = self
+            .context
+            .download
+            .clone()
+            .filter(|_| self.state.context_feature(2))
+        {
             self.context_card(
                 PeekKind::Download,
                 if download.stalled {
@@ -1103,7 +1148,7 @@ impl App {
             self.context_status = snapshot.error.clone();
             let finished = snapshot.finished.clone();
             self.context = snapshot;
-            if let Some(name) = finished {
+            if let Some(name) = finished.filter(|_| self.state.context_feature(2)) {
                 if !self.expanded
                     && self.context.microphone.is_none()
                     && self
@@ -1121,8 +1166,9 @@ impl App {
     }
     fn eyes_eligible(&self) -> bool {
         self.state.mascot
+            && self.settings.is_none()
             && self.launcher.is_none()
-            && (!self.state.context_aware || self.context.microphone.is_none())
+            && (!self.state.context_feature(1) || self.context.microphone.is_none())
             && !self.expanded
             && !self.hover
             && self.peek.is_none()
@@ -1149,7 +1195,7 @@ impl App {
         let d3d = !self.synthetic_input
             && SHQueryUserNotificationState(&mut notification_state) >= 0
             && notification_state == QUNS_RUNNING_D3D_FULL_SCREEN;
-        self.game_active = self.state.context_aware && (self.game_foreground || d3d);
+        self.game_active = self.state.context_feature(3) && (self.game_foreground || d3d);
         if previous != self.compact() {
             if self.game_active && self.peek.is_some() {
                 self.peek = None;
@@ -1167,7 +1213,7 @@ impl App {
         {
             self.dismiss_peek();
         }
-        if self.focus.tick() {
+        if self.state.pages[1] && self.focus.tick() {
             MessageBeep(MB_OK);
             self.show_peek(
                 if self.focus.mode == 0 {
@@ -1181,17 +1227,19 @@ impl App {
             );
         }
         if self.dialog.is_null() && !(self.page == 4 && self.todo_editor.is_some()) {
-            if let Some(i) =
-                self.state.todos.iter().position(|t| {
-                    t.done_at.is_none() && !t.reminded && t.due.is_some_and(|d| d <= now)
-                })
-            {
+            if let Some(i) = self.state.todos.iter().position(|t| {
+                self.state.pages[4]
+                    && t.done_at.is_none()
+                    && !t.reminded
+                    && t.due.is_some_and(|d| d <= now)
+            }) {
                 let title = self.state.todos[i].title.clone();
                 self.state.todos[i].reminded = true;
                 self.save();
                 self.show_peek("Task Time!", title, MINT, false);
             } else if self.peek.is_none()
                 && self.state.water_reminders
+                && self.state.pages[2]
                 && now.hour() >= self.state.start_hour
                 && now.hour() < self.state.end_hour
                 && now >= self.state.next_water
@@ -1279,6 +1327,7 @@ impl App {
     }
     pub unsafe fn animation_tick(&mut self) {
         if !self.dialog.is_null()
+            || self.settings.as_ref().is_some_and(|s| !s.closing)
             || self.launcher.as_ref().is_some_and(|s| !s.closing)
             || (self.page == 4 && self.todo_editor.is_some())
         {
@@ -1320,6 +1369,7 @@ impl App {
                 self.open_anim = None;
                 if motion.closing {
                     self.launcher = None;
+                    self.settings = None;
                     self.peek = None;
                     self.expanded = false;
                     self.lyrics = false;
@@ -1347,7 +1397,12 @@ impl App {
         let menu = CreatePopupMenu();
         AppendMenuW(
             menu,
-            MF_STRING,
+            MF_STRING
+                | if self.state.launcher_enabled {
+                    0
+                } else {
+                    MF_GRAYED
+                },
             109,
             wide(format!("Quick launcher ({})", self.launcher_shortcut)).as_ptr(),
         );
@@ -1372,10 +1427,15 @@ impl App {
             wide("Minimal notch").as_ptr(),
         );
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
-        AppendMenuW(menu, MF_STRING, 105, wide("Clipboard history").as_ptr());
         AppendMenuW(
             menu,
-            MF_STRING,
+            MF_STRING | if self.state.pages[5] { 0 } else { MF_GRAYED },
+            105,
+            wide("Clipboard history").as_ptr(),
+        );
+        AppendMenuW(
+            menu,
+            MF_STRING | if self.state.pages[6] { 0 } else { MF_GRAYED },
             106,
             wide("Screenshot / recording").as_ptr(),
         );
@@ -1417,7 +1477,7 @@ impl App {
                 self.draw();
             }
             103 => {
-                MessageBoxW(self.hwnd,wide("Luma 1.5.0\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
+                MessageBoxW(self.hwnd,wide("Luma 1.6.0\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
             }
             104 => {
                 PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
@@ -1656,7 +1716,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                     }
                     a.hover = true;
                     if !a.expanded
-                        && a.state.context_aware
+                        && a.state.context_feature(1)
                         && a.context.microphone.is_some()
                         && a.peek
                             .as_ref()
@@ -1745,6 +1805,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                 }
             }
             WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
+                if a.settings.is_some() {
+                    return;
+                }
                 if a.last_wheel.elapsed() > Duration::from_millis(100) && a.dialog.is_null() {
                     a.last_wheel = Instant::now();
                     let delta = ((w >> 16) as u16 as i16) as i32;
@@ -1791,6 +1854,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                 }
             }
             WM_CHAR => {
+                if a.settings.is_some() {
+                    return;
+                }
                 if a.launcher.is_some() {
                     launcher::character(a, w as u16);
                 } else {
@@ -1798,6 +1864,10 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                 }
             }
             WM_KEYDOWN => {
+                if a.settings.is_some() {
+                    settings::key(a, w as u16);
+                    return;
+                }
                 if a.launcher.is_some() {
                     launcher::key(a, w as u16);
                     return;
@@ -1845,7 +1915,11 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                     }
                 }
             }
-            WM_CLIPBOARDUPDATE => a.clipboard.changed(),
+            WM_CLIPBOARDUPDATE => {
+                if a.state.pages[5] {
+                    a.clipboard.changed();
+                }
+            }
             WM_FOREGROUND_CHANGED => a.refresh_foreground(GetForegroundWindow()),
             WM_CLIPBOARD_READY => {
                 if a.poll_clipboard() && a.page == 5 && a.expanded {
@@ -2128,11 +2202,19 @@ unsafe fn run() -> Result<(), String> {
             !app.synthetic_input,
         ));
     }
-    app.worker = Some(MediaWorker::start(hwnd as isize));
+    if app.state.pages[0] {
+        app.worker = Some(MediaWorker::start(hwnd as isize));
+    }
+    if let Some(worker) = &app.context_worker {
+        let _ = worker.tx.send(context::Command::Features([
+            app.state.context_feature(1),
+            app.state.context_feature(2),
+        ]));
+    }
     if !app.synthetic_input || std::env::var_os("LUMA_TEST_CLIPBOARD").is_some() {
         windows_sys::Win32::System::DataExchange::AddClipboardFormatListener(hwnd);
     }
-    if !app.synthetic_input {
+    if !app.synthetic_input && app.state.launcher_enabled {
         launcher::register(&mut app);
     }
     app.tray(true);

@@ -5,10 +5,227 @@ pub const MUSIC_SEEK_X: f32 = 110.0;
 pub const MUSIC_SEEK_WIDTH: f32 = 266.0;
 pub const SHELF_VISIBLE: usize = 4;
 const EDGE: u32 = 0xff222b38;
+unsafe fn settings_panel(a: &mut App, r: &mut Renderer, width: f32) {
+    let s = a.settings.as_ref().unwrap();
+    let tab = s.tab;
+    let focus = s.focus;
+    let count = s.count();
+    let values: Vec<_> = (0..count.min(if tab == 3 { 1 } else { 8 }))
+        .map(|i| s.value(i))
+        .collect();
+    let retention = settings::retention_label(s.retention);
+    let status = s.status.clone();
+    let context_on = s.draft.context_aware;
+    let clipboard_on = s.draft.pages[5];
+    let closing = s.closing;
+    // Fade the content inside the same continuously morphing notch surface.
+    let alpha = a
+        .open_anim
+        .map(|m| {
+            let t = (m.start.elapsed().as_secs_f32() / m.duration.as_secs_f32()).clamp(0.0, 1.0);
+            if m.closing {
+                1.0 - easing((t * 1.6).min(1.0))
+            } else {
+                easing(((t - 0.15) / 0.7).clamp(0.0, 1.0))
+            }
+        })
+        .unwrap_or(1.0);
+    let tint = |c: u32| ((alpha * (c >> 24) as f32) as u32) << 24 | (c & 0xffffff);
+    let interactive = alpha > 0.9 && !closing;
+    let left = r.ox;
+    r.ox += (width - settings::WIDTH) / 2.0;
+    r.text("Settings", 24.0, 9.0, 140.0, 17.0, true, tint(WHITE));
+    for (i, label) in settings::TABS.iter().enumerate() {
+        let x = 24.0 + i as f32 * 144.0;
+        r.centered_text(
+            label,
+            x + 60.0,
+            48.0,
+            120.0,
+            12.0,
+            tab == i,
+            tint(if tab == i { WHITE } else { DIM }),
+        );
+        if tab == i {
+            r.round_rect(x + 34.0, 71.0, 52.0, 2.0, 1.0, tint(MINT), None);
+        }
+        if interactive {
+            a.hits.push(Hit {
+                x: r.ox + x,
+                y: 43.0,
+                w: 120.0,
+                h: 32.0,
+                action: Action::SettingsTab(i),
+            });
+        }
+    }
+    let hint = match tab {
+        0 => "Make Luma feel at home on your desktop.",
+        1 => "Choose what appears in your notch. Your data stays saved.",
+        2 => "Let Luma respond to what you are doing.",
+        _ => {
+            if clipboard_on {
+                "Your clipboard, ready when you need it."
+            } else {
+                "Clipboard is disabled in Features. Enable it to collect history."
+            }
+        }
+    };
+    r.text(hint, 25.0, 80.0, 550.0, 10.0, false, tint(DIM));
+    for (i, on) in values.into_iter().enumerate() {
+        let (col, row) = if tab == 2 {
+            if i == 0 {
+                (0, 0)
+            } else {
+                ((i - 1) / 2, 1 + (i - 1) % 2)
+            }
+        } else {
+            (i / 4, i % 4)
+        };
+        let x = 25.0 + col as f32 * 288.0;
+        let y = 104.0 + row as f32 * 32.0;
+        let action = Action::SettingsToggle(i);
+        let zoom = a.button_zoom(action);
+        let muted = (tab == 2 && i > 0 && !context_on) || (tab == 3 && !clipboard_on);
+        r.text(
+            settings::LABELS[tab][i],
+            x,
+            y + 1.0,
+            228.0,
+            11.0,
+            false,
+            tint(if muted { DIM } else { WHITE }),
+        );
+        let sw = 28.0 * zoom;
+        let sx = x + 237.0 - (sw - 28.0) / 2.0;
+        r.round_rect(
+            sx,
+            y + 2.0,
+            sw,
+            16.0,
+            8.0,
+            tint(if on { 0xff357e6b } else { 0xff303239 }),
+            None,
+        );
+        r.ellipse(
+            sx + if on { sw - 13.0 } else { 3.0 },
+            y + 5.0,
+            10.0,
+            10.0,
+            tint(if on { 0xffc7fff2 } else { 0xffb2b2bc }),
+        );
+        if focus == i {
+            r.round_rect(x - 6.0, y - 3.0, 277.0, 27.0, 6.0, 0, Some(tint(MINT)));
+        }
+        if interactive {
+            a.hits.push(Hit {
+                x: r.ox + x - 4.0,
+                y: y - 4.0,
+                w: 275.0,
+                h: 28.0,
+                action,
+            });
+        }
+    }
+    if tab == 3 {
+        r.text(
+            "Automatically clear after",
+            25.0,
+            140.0,
+            210.0,
+            11.0,
+            false,
+            tint(WHITE),
+        );
+        if interactive {
+            button(
+                a,
+                r,
+                retention,
+                262.0,
+                135.0,
+                110.0,
+                26.0,
+                0xff24252a,
+                Action::SettingsRetention,
+            );
+        } else {
+            r.text(retention, 280.0, 140.0, 110.0, 11.0, false, tint(WHITE));
+        }
+        if focus == 1 {
+            r.round_rect(258.0, 132.0, 118.0, 32.0, 8.0, 0, Some(tint(MINT)));
+        }
+        r.text(
+            "Pinned items are kept when history expires.",
+            25.0,
+            177.0,
+            540.0,
+            11.0,
+            false,
+            tint(DIM),
+        );
+    }
+    r.line(24.0, 237.0, 576.0, 237.0, tint(0xff24252a), 1.0);
+    r.text(
+        if status.is_empty() {
+            "← → tabs   ·   Tab / Space controls   ·   Esc close"
+        } else {
+            &status
+        },
+        25.0,
+        251.0,
+        375.0,
+        10.0,
+        false,
+        tint(if status == "Settings saved" {
+            MINT
+        } else {
+            DIM
+        }),
+    );
+    if interactive {
+        button(
+            a,
+            r,
+            "Close",
+            408.0,
+            246.0,
+            72.0,
+            27.0,
+            0,
+            Action::SettingsClose,
+        );
+        button(
+            a,
+            r,
+            "Save",
+            488.0,
+            246.0,
+            88.0,
+            27.0,
+            0xff245c4b,
+            Action::SettingsSave,
+        );
+    }
+    if focus >= count && focus < count + 2 {
+        r.round_rect(
+            if focus == count { 406.0 } else { 486.0 },
+            244.0,
+            if focus == count { 76.0 } else { 92.0 },
+            31.0,
+            14.0,
+            0,
+            Some(tint(MINT)),
+        );
+    }
+    r.ox = left;
+}
 pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
     r.clear();
     a.hits.clear();
-    let mut w = if a.launcher.is_some() {
+    let mut w = if a.settings.is_some() {
+        settings::WIDTH
+    } else if a.launcher.is_some() {
         launcher::WIDTH
     } else if a.expanded {
         if a.lyrics {
@@ -23,7 +240,9 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
     } else {
         150.0
     };
-    let mut h = if a.launcher.is_some() {
+    let mut h = if a.settings.is_some() {
+        settings::HEIGHT
+    } else if a.launcher.is_some() {
         launcher::HEIGHT
     } else if a.expanded {
         OPEN_HEIGHT
@@ -49,6 +268,12 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
     let clip = r.save();
     r.clip(left, 0.0, w, h);
     r.ox = left;
+    if a.settings.is_some() {
+        settings_panel(a, r, w);
+        shared_header(a, r, w);
+        r.restore(clip);
+        return;
+    }
     if a.launcher.is_some() {
         launcher_panel(a, r, w, h);
         r.restore(clip);
@@ -220,7 +445,7 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
                 .context
                 .microphone
                 .as_ref()
-                .filter(|_| a.state.context_aware)
+                .filter(|_| a.state.context_feature(1))
             {
                 r.ellipse(w - 23.0, 12.0, 6.0, 6.0, if mic.muted { RED } else { MINT });
             } else if a.media.playing {
@@ -263,9 +488,31 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
         return;
     }
     header(a, r);
+    let pages = a.state.active_pages();
+    if pages.is_empty() {
+        r.centered_text(
+            "Make room for what you use",
+            210.0,
+            61.0,
+            340.0,
+            15.0,
+            true,
+            WHITE,
+        );
+        r.centered_text(
+            "Enable your features in Settings",
+            210.0,
+            88.0,
+            340.0,
+            11.0,
+            false,
+            DIM,
+        );
+    }
     let page_clip = r.save();
     r.clip(left, 32.0, w, 120.0);
-    if let Some(t) = &a.transition {
+    if pages.is_empty() {
+    } else if let Some(t) = &a.transition {
         let progress = easing(t.start.elapsed().as_secs_f32() / 0.34);
         let from = t.from;
         let direction = t.direction;
@@ -276,65 +523,67 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
     }
     r.restore(page_clip);
     r.ox = left;
-    button(
-        a,
-        r,
-        "",
-        14.0,
-        66.0,
-        16.0,
-        16.0,
-        0xff30343e,
-        Action::Page(-1),
-    );
-    let zoom = a.button_zoom(Action::Page(-1));
-    r.line(
-        22.0 + 2.0 * zoom,
-        74.0 - 4.0 * zoom,
-        22.0 - 2.0 * zoom,
-        74.0,
-        WHITE,
-        1.5 * zoom,
-    );
-    r.line(
-        22.0 - 2.0 * zoom,
-        74.0,
-        22.0 + 2.0 * zoom,
-        74.0 + 4.0 * zoom,
-        WHITE,
-        1.5 * zoom,
-    );
-    button(
-        a,
-        r,
-        "",
-        387.0,
-        66.0,
-        16.0,
-        16.0,
-        0xff30343e,
-        Action::Page(1),
-    );
-    let zoom = a.button_zoom(Action::Page(1));
-    r.line(
-        395.0 - 2.0 * zoom,
-        74.0 - 4.0 * zoom,
-        395.0 + 2.0 * zoom,
-        74.0,
-        WHITE,
-        1.5 * zoom,
-    );
-    r.line(
-        395.0 + 2.0 * zoom,
-        74.0,
-        395.0 - 2.0 * zoom,
-        74.0 + 4.0 * zoom,
-        WHITE,
-        1.5 * zoom,
-    );
-    let total = 15.0 + (PAGE_COUNT - 1) as f32 * 8.5;
+    if pages.len() > 1 {
+        button(
+            a,
+            r,
+            "",
+            14.0,
+            66.0,
+            16.0,
+            16.0,
+            0xff30343e,
+            Action::Page(-1),
+        );
+        let zoom = a.button_zoom(Action::Page(-1));
+        r.line(
+            22.0 + 2.0 * zoom,
+            74.0 - 4.0 * zoom,
+            22.0 - 2.0 * zoom,
+            74.0,
+            WHITE,
+            1.5 * zoom,
+        );
+        r.line(
+            22.0 - 2.0 * zoom,
+            74.0,
+            22.0 + 2.0 * zoom,
+            74.0 + 4.0 * zoom,
+            WHITE,
+            1.5 * zoom,
+        );
+        button(
+            a,
+            r,
+            "",
+            387.0,
+            66.0,
+            16.0,
+            16.0,
+            0xff30343e,
+            Action::Page(1),
+        );
+        let zoom = a.button_zoom(Action::Page(1));
+        r.line(
+            395.0 - 2.0 * zoom,
+            74.0 - 4.0 * zoom,
+            395.0 + 2.0 * zoom,
+            74.0,
+            WHITE,
+            1.5 * zoom,
+        );
+        r.line(
+            395.0 + 2.0 * zoom,
+            74.0,
+            395.0 - 2.0 * zoom,
+            74.0 + 4.0 * zoom,
+            WHITE,
+            1.5 * zoom,
+        );
+    }
+    let total = 15.0 + pages.len().saturating_sub(1) as f32 * 8.5;
     let mut x = (420.0 - total) / 2.0;
-    for i in 0..PAGE_COUNT {
+    for i in pages {
         let width = if a.page == i { 15.0 } else { 4.0 };
         r.round_rect(
             x,
@@ -354,6 +603,7 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
         });
         x += width + 4.5;
     }
+    button(a, r, "⚙", 362.0, 141.0, 30.0, 20.0, 0, Action::Settings);
     shared_header(a, r, w);
     r.restore(clip);
     r.ox = 0.0;
@@ -408,15 +658,19 @@ unsafe fn header(a: &App, r: &mut Renderer) {
     r.image("brand", 16.0, 8.0, 18.0, 18.0, 5.0);
     r.text("Luma", 39.0, 7.0, 46.0, 13.0, true, WHITE);
     r.centered_text(
-        [
-            "Music",
-            "Focus",
-            "Water",
-            "Files",
-            "Tasks",
-            "Clipboard",
-            "Capture",
-        ][a.page],
+        if !a.state.pages.iter().any(|on| *on) {
+            "Home"
+        } else {
+            [
+                "Music",
+                "Focus",
+                "Water",
+                "Files",
+                "Tasks",
+                "Clipboard",
+                "Capture",
+            ][a.page]
+        },
         110.0,
         11.0,
         54.0,

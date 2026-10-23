@@ -115,6 +115,9 @@ pub fn reminder(
     Err("Use HH:mm for reminder")
 }
 pub unsafe fn begin(a: &mut App, index: Option<usize>) {
+    if !a.state.pages[4] || a.settings.is_some() {
+        return;
+    }
     a.todo_editor = Some(InlineEditor::new(
         index,
         index.and_then(|i| a.state.todos.get(i)),

@@ -1,93 +1,109 @@
-"""Verify Settings in isolated profiles; never change the user's startup preference."""
+"""Exercise inline Settings using owned HWND messages and isolated profiles.
+Never change the user's startup preference, clipboard, or microphone.
+"""
 import ctypes as c
 from ctypes import wintypes as w
 import json, os, subprocess, sys, time
 from pathlib import Path
-u=c.windll.user32;g=c.windll.gdi32
+
+app, root = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
+root.mkdir(parents=True, exist_ok=True)
+env = {**os.environ, 'LUMA_DATA':str(root), 'LUMA_SYNTHETIC_INPUT':'1', 'LUMA_TRACE_FRAMES':'1'}
+u = c.windll.user32
 u.GetWindowThreadProcessId.argtypes=[w.HWND,c.POINTER(w.DWORD)]
 u.GetWindowTextW.argtypes=[w.HWND,w.LPWSTR,c.c_int]
-u.GetDlgItem.argtypes=[w.HWND,c.c_int];u.GetDlgItem.restype=w.HWND
-u.SendMessageW.argtypes=[w.HWND,w.UINT,w.WPARAM,w.LPARAM];u.SendMessageW.restype=w.LPARAM
-u.PostMessageW.argtypes=[w.HWND,w.UINT,w.WPARAM,w.LPARAM]
 u.GetWindowRect.argtypes=[w.HWND,c.POINTER(w.RECT)]
-u.GetWindowDC.argtypes=[w.HWND];u.GetWindowDC.restype=w.HDC
-u.PrintWindow.argtypes=[w.HWND,w.HDC,w.UINT]
-g.CreateCompatibleDC.argtypes=[w.HDC];g.CreateCompatibleDC.restype=w.HDC
-g.CreateCompatibleBitmap.argtypes=[w.HDC,c.c_int,c.c_int];g.CreateCompatibleBitmap.restype=w.HBITMAP
-g.SelectObject.argtypes=[w.HDC,w.HANDLE];g.SelectObject.restype=w.HANDLE
-g.GetDIBits.argtypes=[w.HDC,w.HBITMAP,w.UINT,w.UINT,c.c_void_p,c.c_void_p,w.UINT]
-g.DeleteObject.argtypes=[w.HANDLE];g.DeleteDC.argtypes=[w.HDC];u.ReleaseDC.argtypes=[w.HWND,w.HDC]
-app=Path(sys.argv[1]).resolve();root=Path(sys.argv[2]).resolve();root.mkdir(parents=True,exist_ok=True)
-env={**os.environ,'LUMA_DATA':str(root),'LUMA_SYNTHETIC_INPUT':'1'}
+u.SendMessageW.argtypes=[w.HWND,w.UINT,w.WPARAM,w.LPARAM]
+u.PostMessageW.argtypes=[w.HWND,w.UINT,w.WPARAM,w.LPARAM]
 results=[]
-def windows(pid,title):
- found=[]
- @c.WINFUNCTYPE(w.BOOL,w.HWND,w.LPARAM)
- def visit(h,_):
-  owner=w.DWORD();u.GetWindowThreadProcessId(h,c.byref(owner));text=c.create_unicode_buffer(256);u.GetWindowTextW(h,text,256)
-  if owner.value==pid and text.value==title:found.append(h)
-  return True
- u.EnumWindows(visit,0);return found
 
-def wait_window(pid,title):
- until=time.monotonic()+8
- while time.monotonic()<until:
-  found=windows(pid,title)
-  if found and (title!='Luma Settings' or u.GetDlgItem(found[0],311)):return found[0]
-  time.sleep(.04)
- raise RuntimeError('Missing '+title)
+def windows(pid, title):
+    found=[]
+    @c.WINFUNCTYPE(w.BOOL,w.HWND,w.LPARAM)
+    def visit(h,_):
+        owner=w.DWORD();u.GetWindowThreadProcessId(h,c.byref(owner))
+        text=c.create_unicode_buffer(256);u.GetWindowTextW(h,text,256)
+        if owner.value==pid and text.value==title:found.append(h)
+        return True
+    u.EnumWindows(visit,0)
+    return found
 
-def capture(hwnd,path):
- from PIL import Image
- class BI(c.Structure):_fields_=[('size',w.DWORD),('width',w.LONG),('height',w.LONG),('planes',w.WORD),('bits',w.WORD),('compression',w.DWORD),('imageSize',w.DWORD),('x',w.LONG),('y',w.LONG),('used',w.DWORD),('important',w.DWORD)]
- r=w.RECT();u.GetWindowRect(hwnd,c.byref(r));width=r.right-r.left;height=r.bottom-r.top
- dc=u.GetWindowDC(hwnd);mem=g.CreateCompatibleDC(dc);bm=g.CreateCompatibleBitmap(dc,width,height);old=g.SelectObject(mem,bm)
- try:
-  assert u.PrintWindow(hwnd,mem,2)
-  bi=BI(40,width,-height,1,32,0,0,0,0,0,0);buf=c.create_string_buffer(width*height*4);g.SelectObject(mem,old)
-  assert g.GetDIBits(dc,bm,0,height,buf,c.byref(bi),0)
-  Image.frombuffer('RGB',(width,height),buf,'raw','BGRX',0,1).save(path)
- finally:g.SelectObject(mem,old);g.DeleteObject(bm);g.DeleteDC(mem);u.ReleaseDC(hwnd,dc)
+def wait_main(p):
+    deadline=time.monotonic()+8
+    while time.monotonic()<deadline:
+        found=windows(p.pid,'Luma')
+        if found:time.sleep(.65);return found[0]
+        assert p.poll() is None
+        time.sleep(.04)
+    raise TimeoutError('Missing notch')
 
-def check(hwnd,id):return u.SendMessageW(u.GetDlgItem(hwnd,id),0xf0,0,0)
-def set_check(hwnd,id,on):u.SendMessageW(u.GetDlgItem(hwnd,id),0xf1,on,0)
-def launcher():
- p=subprocess.Popen([str(app),'--settings'],env=env);assert p.wait(timeout=8)==0
+def click(h,x,y):
+    rect=w.RECT();u.GetWindowRect(h,c.byref(rect));scale=(rect.right-rect.left)/640
+    point=round(x*scale)|(round(y*scale)<<16)
+    u.SendMessageW(h,0x201,0x40000001,point)
+    u.SendMessageW(h,0x202,0x40000000,point)
+
+def key(h,k):u.SendMessageW(h,0x100,k,0)
+def state():return json.loads((root/'state.json').read_text(encoding='utf-8'))
+def request():
+    child=subprocess.Popen([str(app),'--settings'],env=env)
+    assert child.wait(timeout=8)==0
+    time.sleep(.45)
+def close(p):
+    for h in windows(p.pid,'Luma'):u.PostMessageW(h,0x10,0,0)
+    try:assert p.wait(timeout=8)==0
+    except subprocess.TimeoutExpired:p.kill();p.wait();raise
 
 p=subprocess.Popen([str(app),'--settings'],env=env)
 try:
- h=wait_window(p.pid,'Luma Settings');main=wait_window(p.pid,'Luma')
- capture(h,root/'settings.png')
- results.append('PASS cold --settings launch opens the native Settings window')
- initial_startup=check(h,301)
- for id in [302,304,305,306,307,312]:set_check(h,id,0)
- set_check(h,303,1);u.SendMessageW(u.GetDlgItem(h,308),0x14e,3,0)
- u.SendMessageW(h,0x111,311,0)
- state=json.loads((root/'state.json').read_text(encoding='utf-8'))
- assert not state['ContextAware'] and not state['Mascot'] and state['Minimal'] and not state['NetworkNotifications'] and not state['DeviceNotifications'] and not state['WaterReminders']
- clip=json.loads((root/'clipboard/history.json').read_text(encoding='utf-8'));assert clip['Enabled']==False and clip['RetentionHours']==720
- assert check(h,301)==initial_startup
- results.append('PASS Save persists notch, notification and clipboard preferences')
- launcher();assert windows(p.pid,'Luma Settings')==[h]
- results.append('PASS repeated --settings launch reuses the same instance and window')
- set_check(h,302,1);u.PostMessageW(h,0x10,0,0);time.sleep(.15)
- launcher();h=wait_window(p.pid,'Luma Settings');assert check(h,302)==0
- results.append('PASS Close discards unsaved changes and Settings can reopen')
- # Confirm a second isolated profile cannot redirect the first profile launcher.
- env2={**env,'LUMA_DATA':str(root/'other')}
- other=subprocess.Popen([str(app),'--settings'],env=env2)
- try:
-  second=wait_window(other.pid,'Luma Settings');launcher();assert windows(p.pid,'Luma Settings')==[h] and windows(other.pid,'Luma Settings')==[second]
-  results.append('PASS settings activation stays inside the requested data profile')
- finally:
-  for hwnd in windows(other.pid,'Luma'):u.PostMessageW(hwnd,0x10,0,0)
-  other.wait(timeout=8)
- u.PostMessageW(main,0x10,0,0);assert p.wait(timeout=8)==0
- p=subprocess.Popen([str(app),'--settings'],env=env);h=wait_window(p.pid,'Luma Settings');assert check(h,302)==0 and check(h,303)==1 and check(h,305)==0
- results.append('PASS saved preferences survive application restart')
+    h=wait_main(p)
+    assert not windows(p.pid,'Luma Settings')
+    u.SendMessageW(h,0x2a3,0x40000000,0);time.sleep(.6)
+    # General: change every setting except startup, using the inline hit targets.
+    for x,y in [(150,144),(150,176),(150,208),(450,112),(450,144)]:click(h,x,y)
+    click(h,392,57) # Context
+    click(h,150,112) # Master off
+    click(h,536,57) # Clipboard
+    click(h,150,112);click(h,335,148) # History off, 7 -> 30 days
+    click(h,552,259)
+    s=state()
+    assert not s['Mascot'] and s['Minimal'] and not s['NetworkNotifications'] and not s['DeviceNotifications'] and not s['WaterReminders'] and not s['ContextAware']
+    clip=json.loads((root/'clipboard/history.json').read_text(encoding='utf-8'))
+    assert not clip['Enabled'] and clip['RetentionHours']==720
+    results.append('PASS cold --settings expands the same notch; pointer leave preserves editing and inline Save persists preferences')
+    request();assert windows(p.pid,'Luma')==[h] and not windows(p.pid,'Luma Settings')
+    results.append('PASS repeated settings activation reuses the same notch and preserves the draft')
+    key(h,0x1b);time.sleep(.4);request()
+    click(h,150,144) # Unsaved eyes on
+    key(h,0x1b);time.sleep(.4);request();key(h,0x0d)
+    assert not state()['Mascot']
+    results.append('PASS Escape animates closed and discards unsaved preferences')
+    click(h,248,57) # Features: disable music and file shelf, leave other stable IDs
+    click(h,150,112);click(h,150,208);key(h,0x0d)
+    assert state()['Pages']==[False,True,True,False,True,True,True]
+    results.append('PASS inline feature switches persist page visibility without changing page IDs')
+    # Keyboard-only context tab navigation + independent switches.
+    key(h,0x27);key(h,0x09);key(h,0x20) # Context master on
+    for _ in range(4):key(h,0x09);key(h,0x20)
+    key(h,0x0d)
+    assert state()['ContextAware'] and state()['ContextFeatures']==[False]*4
+    results.append('PASS keyboard navigation changes each context feature independently')
+    other_env={**env,'LUMA_DATA':str(root/'other')}
+    other=subprocess.Popen([str(app),'--settings'],env=other_env)
+    try:
+        second=wait_main(other);request()
+        assert windows(p.pid,'Luma')==[h] and windows(other.pid,'Luma')==[second]
+        assert not (root/'other'/'state.json').exists()
+        results.append('PASS settings IPC remains isolated to the requested data profile')
+    finally:close(other)
+    close(p)
+    trace=json.loads((root/'frame-trace.json').read_text(encoding='utf-8'))
+    assert any(e['phase']=='settings-open' for e in trace)
+    assert any(abs(e['width']-600)<.1 and abs(e['height']-286)<.1 for e in trace)
+    p=subprocess.Popen([str(app),'--settings'],env=env);h=wait_main(p);key(h,0x0d)
+    s=state();assert s['Pages']==[False,True,True,False,True,True,True] and not s['Mascot'] and s['Minimal'] and s['ContextFeatures']==[False]*4
+    results.append('PASS feature preferences survive restart; notch reaches its expanded settings size')
 finally:
- for hwnd in windows(p.pid,'Luma'):u.PostMessageW(hwnd,0x10,0,0)
- try:p.wait(timeout=8)
- except subprocess.TimeoutExpired:p.kill();p.wait();raise
+    if p.poll() is None:close(p)
 (root/'settings-test-results.txt').write_text('\n'.join(results),encoding='utf-8')
 print('\n'.join(results))

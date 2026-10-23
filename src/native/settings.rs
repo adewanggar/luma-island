@@ -1,455 +1,419 @@
+//! Settings live in the layered notch, with no secondary settings window.
 use crate::*;
-const CLASS: &str = "Luma.Native.Settings";
+pub const WIDTH: f32 = 600.0;
+pub const HEIGHT: f32 = 286.0;
 const RETENTION: [u32; 5] = [1, 24, 168, 720, 0];
-struct Fonts(HFONT, HFONT);
-unsafe fn font(size: i32, scale: f32, bold: bool) -> HFONT {
-    CreateFontW(
-        -(size as f32 * scale) as i32,
-        0,
-        0,
-        0,
-        if bold { 700 } else { 400 },
-        0,
-        0,
-        0,
-        1,
-        0,
-        0,
-        5,
-        0,
-        wide("Segoe UI").as_ptr(),
-    )
+pub const TABS: [&str; 4] = ["General", "Features", "Context", "Clipboard"];
+pub const LABELS: [[&str; 8]; 4] = [
+    [
+        "Start with Windows",
+        "Animated eyes",
+        "Minimal notch",
+        "Network notifications",
+        "USB & drive notifications",
+        "Water reminders",
+        "",
+        "",
+    ],
+    [
+        "Music",
+        "Focus timer",
+        "Water tracker",
+        "File shelf",
+        "Tasks",
+        "Clipboard history",
+        "Screenshot & recording",
+        "Quick launcher",
+    ],
+    [
+        "Context-aware notch",
+        "Clipboard preview",
+        "Meeting microphone",
+        "Download progress",
+        "Minimal while gaming",
+        "",
+        "",
+        "",
+    ],
+    ["Keep clipboard history", "", "", "", "", "", "", ""],
+];
+pub struct Session {
+    pub draft: State,
+    pub startup: bool,
+    pub history: bool,
+    pub retention: u32,
+    pub tab: usize,
+    pub focus: usize,
+    pub status: String,
+    pub closing: bool,
+    previous: HWND,
 }
-unsafe fn control(
-    a: &App,
-    hwnd: HWND,
-    class: &str,
-    text: &str,
-    id: usize,
-    x: i32,
-    y: i32,
-    w: i32,
-    h: i32,
-    style: u32,
-    font: HFONT,
-) -> HWND {
-    let s = a.scale;
-    let y = if y >= 244 { y + 32 } else { y };
-    let child = CreateWindowExW(
-        0,
-        wide(class).as_ptr(),
-        wide(text).as_ptr(),
-        WS_CHILD | WS_VISIBLE | style,
-        (x as f32 * s) as i32,
-        (y as f32 * s) as i32,
-        (w as f32 * s) as i32,
-        (h as f32 * s) as i32,
-        hwnd,
-        id as _,
-        GetModuleHandleW(null()),
-        null(),
-    );
-    SendMessageW(child, WM_SETFONT, font as usize, 1);
-    child
-}
-unsafe fn check(a: &App, hwnd: HWND, text: &str, id: usize, y: i32, on: bool, f: HFONT) {
-    let h = control(
-        a,
-        hwnd,
-        "BUTTON",
-        text,
-        id,
-        24,
-        y,
-        506,
-        24,
-        WS_TABSTOP | BS_AUTOCHECKBOX as u32,
-        f,
-    );
-    SendMessageW(h, BM_SETCHECK, usize::from(on), 0);
+impl Session {
+    pub fn value(&self, id: usize) -> bool {
+        match self.tab {
+            0 => [
+                self.startup,
+                self.draft.mascot,
+                self.draft.minimal,
+                self.draft.network_notifications,
+                self.draft.device_notifications,
+                self.draft.water_reminders,
+            ][id],
+            1 => {
+                if id < 7 {
+                    self.draft.pages[id]
+                } else {
+                    self.draft.launcher_enabled
+                }
+            }
+            2 => {
+                if id == 0 {
+                    self.draft.context_aware
+                } else {
+                    self.draft.context_features[id - 1]
+                }
+            }
+            _ => self.history,
+        }
+    }
+    pub fn count(&self) -> usize {
+        [6, 8, 5, 2][self.tab]
+    }
 }
 pub unsafe fn open(a: &mut App) {
     if !a.dialog.is_null() {
-        let mut class = [0u16; 64];
-        let len = GetClassNameW(a.dialog, class.as_mut_ptr(), 64);
-        if String::from_utf16_lossy(&class[..len.max(0) as usize]) == CLASS {
-            ShowWindow(a.dialog, SW_RESTORE);
-            SetForegroundWindow(a.dialog);
-        } else {
-            PostMessageW(a.dialog, WM_CLOSE, 0, 0);
-            PostMessageW(a.hwnd, WM_SETTINGS, 0, 0);
-        }
+        PostMessageW(a.dialog, WM_CLOSE, 0, 0);
+        PostMessageW(a.hwnd, WM_SETTINGS, 0, 0);
         return;
     }
-    let instance = GetModuleHandleW(null());
-    let class = wide(CLASS);
-    let wc = WNDCLASSEXW {
-        cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-        lpfnWndProc: Some(proc),
-        hInstance: instance,
-        hCursor: LoadCursorW(null_mut(), IDC_ARROW),
-        lpszClassName: class.as_ptr(),
-        ..std::mem::zeroed()
-    };
-    RegisterClassExW(&wc);
-    let s = a.scale;
-    let mut rect = RECT {
-        left: 0,
-        top: 0,
-        right: (560.0 * s) as i32,
-        bottom: (606.0 * s) as i32,
-    };
-    AdjustWindowRectEx(
-        &mut rect,
-        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-        0,
-        WS_EX_APPWINDOW,
-    );
-    let width = rect.right - rect.left;
-    let height = rect.bottom - rect.top;
-    let hwnd = CreateWindowExW(
-        WS_EX_APPWINDOW,
-        class.as_ptr(),
-        wide("Luma Settings").as_ptr(),
-        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-        (GetSystemMetrics(SM_CXSCREEN) - width) / 2,
-        (GetSystemMetrics(SM_CYSCREEN) - height) / 2,
-        width,
-        height,
-        null_mut(),
-        null_mut(),
-        instance,
-        null(),
-    );
-    if hwnd.is_null() {
+    if a.capture.busy || a.capture.selecting {
         return;
     }
-    let fonts = Box::new(Fonts(font(15, s, false), font(25, s, true)));
-    let f = fonts.0;
-    let heading = fonts.1;
-    SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(fonts) as isize);
-    a.dialog = hwnd;
+    if let Some(editor) = &mut a.todo_editor {
+        editor.error = "Save or cancel this task before opening Settings.".into();
+        a.draw();
+        return;
+    }
+    if a.settings.as_ref().is_some_and(|s| !s.closing) {
+        SetForegroundWindow(a.hwnd);
+        SetFocus(a.hwnd);
+        return;
+    }
+    let from = a
+        .open_anim
+        .map(|m| m.size())
+        .unwrap_or((a.window_width, a.window_height));
+    if let Some(worker) = &a.launcher_worker {
+        worker.cancel();
+    }
+    let previous = a
+        .launcher
+        .as_ref()
+        .map(|s| s.previous)
+        .unwrap_or_else(|| GetForegroundWindow());
+    a.launcher = None;
+    KillTimer(a.hwnd, 3);
+    a.settings = Some(Session {
+        draft: a.state.clone(),
+        startup: startup(),
+        history: a.clipboard.index.enabled,
+        retention: a.clipboard.index.retention_hours,
+        tab: 0,
+        focus: usize::MAX,
+        status: String::new(),
+        previous,
+        closing: false,
+    });
+    a.peek = None;
+    a.transition = None;
+    a.queued = None;
+    a.lyrics = false;
+    a.expanded = true;
     a.closing = None;
     a.eyes.update(false, Instant::now());
-    let dark = 1i32;
-    DwmSetWindowAttribute(hwnd, 20, (&dark as *const i32).cast(), 4);
-    let icon = LoadImageW(instance, 1usize as _, IMAGE_ICON, 32, 32, LR_DEFAULTCOLOR);
-    SendMessageW(hwnd, WM_SETICON, ICON_BIG as usize, icon as isize);
-    // The shared executable icon is retained by the settings window until destruction.
-    SetPropW(hwnd, wide("Luma.SettingsIcon").as_ptr(), icon);
-    control(
-        a,
-        hwnd,
-        "STATIC",
-        "Luma Settings",
-        0,
-        24,
-        20,
-        500,
-        36,
-        0,
-        heading,
-    );
-    control(
-        a,
-        hwnd,
-        "STATIC",
-        &format!(
-            "Launcher: {} · also available from the tray",
-            a.launcher_shortcut
-        ),
-        0,
-        25,
-        62,
-        510,
-        24,
-        0,
-        f,
-    );
-    control(a, hwnd, "STATIC", "GENERAL", 0, 24, 106, 500, 24, 0, f);
-    check(
-        a,
-        hwnd,
-        "Start Luma when Windows starts",
-        301,
-        136,
-        startup(),
-        f,
-    );
-    check(
-        a,
-        hwnd,
-        "Show the occasional animated eyes",
-        302,
-        167,
-        a.state.mascot,
-        f,
-    );
-    check(a, hwnd, "Use a minimal notch", 303, 198, a.state.minimal, f);
-    control(
-        a,
-        hwnd,
-        "STATIC",
-        "NOTIFICATIONS",
-        0,
-        24,
-        244,
-        500,
-        24,
-        0,
-        f,
-    );
-    check(
-        a,
-        hwnd,
-        "Network connection changes",
-        304,
-        274,
-        a.state.network_notifications,
-        f,
-    );
-    check(
-        a,
-        hwnd,
-        "USB and drive connections",
-        305,
-        305,
-        a.state.device_notifications,
-        f,
-    );
-    check(
-        a,
-        hwnd,
-        "Water reminders",
-        306,
-        336,
-        a.state.water_reminders,
-        f,
-    );
-    control(a, hwnd, "STATIC", "CLIPBOARD", 0, 24, 382, 500, 24, 0, f);
-    check(
-        a,
-        hwnd,
-        "Keep clipboard history",
-        307,
-        412,
-        a.clipboard.index.enabled,
-        f,
-    );
-    control(
-        a,
-        hwnd,
-        "STATIC",
-        "Automatically clear after",
-        0,
-        26,
-        452,
-        225,
-        24,
-        0,
-        f,
-    );
-    check(
-        a,
-        hwnd,
-        "Context-aware clipboard, microphone, downloads and games",
-        312,
-        229,
-        a.state.context_aware,
-        f,
-    );
-    let combo = control(
-        a,
-        hwnd,
-        "COMBOBOX",
-        "",
-        308,
-        260,
-        447,
-        270,
-        200,
-        WS_TABSTOP | CBS_DROPDOWNLIST as u32 | WS_VSCROLL,
-        f,
-    );
-    for label in ["1 hour", "1 day", "7 days", "30 days", "Never"] {
-        SendMessageW(combo, CB_ADDSTRING, 0, wide(label).as_ptr() as isize);
-    }
-    let index = RETENTION
-        .iter()
-        .position(|x| *x == a.clipboard.index.retention_hours)
-        .unwrap_or(2);
-    SendMessageW(combo, CB_SETCURSEL, index, 0);
-    control(
-        a,
-        hwnd,
-        "STATIC",
-        "Pinned items are kept.",
-        0,
-        26,
-        483,
-        500,
-        24,
-        0,
-        f,
-    );
-    control(a, hwnd, "STATIC", "", 309, 24, 532, 280, 24, 0, f);
-    control(
-        a,
-        hwnd,
-        "BUTTON",
-        "Close",
-        310,
-        330,
-        526,
-        92,
-        32,
-        WS_TABSTOP | BS_PUSHBUTTON as u32,
-        f,
-    );
-    control(
-        a,
-        hwnd,
-        "BUTTON",
-        "Save",
-        311,
-        434,
-        526,
-        96,
-        32,
-        WS_TABSTOP | BS_DEFPUSHBUTTON as u32,
-        f,
-    );
-    ShowWindow(hwnd, SW_SHOW);
-    SetForegroundWindow(hwnd);
-    SetFocus(GetDlgItem(hwnd, 301));
+    a.microphone_notice.dismiss();
+    a.open_anim = Some(motion::ShapeMotion {
+        start: Instant::now(),
+        duration: Duration::from_millis(380),
+        from,
+        to: (WIDTH, HEIGHT),
+        closing: false,
+    });
+    a.fullscreen = false;
+    ShowWindow(a.hwnd, SW_SHOWNOACTIVATE);
+    SetForegroundWindow(a.hwnd);
+    SetFocus(a.hwnd);
+    a.frame_clock.record(Duration::ZERO, from, "settings-open");
+    a.animate();
+    a.draw();
 }
-#[link(name = "dwmapi")]
-extern "system" {
-    fn DwmSetWindowAttribute(
-        hwnd: HWND,
-        attribute: u32,
-        value: *const std::ffi::c_void,
-        size: u32,
-    ) -> i32;
+pub unsafe fn close(a: &mut App) {
+    let Some(s) = a.settings.as_mut() else {
+        return;
+    };
+    if s.closing {
+        return;
+    }
+    s.closing = true;
+    let previous = s.previous;
+    let from = a
+        .open_anim
+        .map(|m| m.size())
+        .unwrap_or((a.window_width, a.window_height));
+    a.closing = None;
+    a.open_anim = Some(motion::ShapeMotion {
+        start: Instant::now(),
+        duration: Duration::from_millis(300),
+        from,
+        to: a.closed_size(),
+        closing: true,
+    });
+    a.animate();
+    a.draw();
+    if !a.synthetic_input
+        && GetForegroundWindow() == a.hwnd
+        && previous != a.hwnd
+        && IsWindow(previous) != 0
+    {
+        SetForegroundWindow(previous);
+    }
 }
-unsafe fn checked(hwnd: HWND, id: i32) -> bool {
-    SendMessageW(GetDlgItem(hwnd, id), BM_GETCHECK, 0, 0) == 1
+pub unsafe fn tab(a: &mut App, tab: usize) {
+    if let Some(s) = a.settings.as_mut().filter(|s| !s.closing) {
+        s.tab = tab.min(3);
+        s.focus = usize::MAX;
+    }
+    a.draw();
 }
-unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    if msg == WM_ERASEBKGND {
-        let mut rect: RECT = std::mem::zeroed();
-        GetClientRect(hwnd, &mut rect);
-        SetDCBrushColor(w as HDC, 0x00181818);
-        FillRect(w as HDC, &rect, GetStockObject(DC_BRUSH) as HBRUSH);
-        return 1;
+pub unsafe fn toggle(a: &mut App, id: usize) {
+    let Some(s) = a.settings.as_mut().filter(|s| !s.closing) else {
+        return;
+    };
+    if id >= s.count() {
+        return;
     }
-    if matches!(
-        msg,
-        WM_CTLCOLORSTATIC | WM_CTLCOLORBTN | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX
-    ) {
-        let dc = w as HDC;
-        SetTextColor(dc, 0x00eeeeee);
-        SetBkColor(dc, 0x00181818);
-        SetDCBrushColor(dc, 0x00181818);
-        return GetStockObject(DC_BRUSH) as isize;
-    }
-    if msg == WM_NCDESTROY {
-        let p = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Fonts;
-        if !p.is_null() {
-            let f = Box::from_raw(p);
-            DeleteObject(f.0);
-            DeleteObject(f.1);
-            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-        }
-        let icon = RemovePropW(hwnd, wide("Luma.SettingsIcon").as_ptr());
-        if !icon.is_null() {
-            DestroyIcon(icon);
-        }
-    }
-    if msg == WM_COMMAND {
-        let id = w & 0xffff;
-        if id == 310 || id == 2 {
-            PostMessageW(hwnd, WM_CLOSE, 0, 0);
-            return 0;
-        }
-        if id == 311 || id == 1 {
-            APP.with(|cell| {
-                let Ok(mut guard) = cell.try_borrow_mut() else {
-                    return;
-                };
-                let Some(a) = guard.as_mut() else {
-                    return;
-                };
-                let start = checked(hwnd, 301);
-                if start != startup() {
-                    set_startup(start);
-                }
-                if start != startup() {
-                    SetWindowTextW(
-                        GetDlgItem(hwnd, 309),
-                        wide("Could not update Windows startup.").as_ptr(),
-                    );
-                    return;
-                }
-                let mut state = a.state.clone();
-                state.context_aware = checked(hwnd, 312);
-                state.mascot = checked(hwnd, 302);
-                state.minimal = checked(hwnd, 303);
-                state.network_notifications = checked(hwnd, 304);
-                state.device_notifications = checked(hwnd, 305);
-                state.water_reminders = checked(hwnd, 306);
-                if state.water_reminders && !a.state.water_reminders {
-                    state.schedule_water();
-                }
-                if let Err(e) = a.store.save(&state) {
-                    log(&e);
-                    SetWindowTextW(
-                        GetDlgItem(hwnd, 309),
-                        wide("Could not save settings.").as_ptr(),
-                    );
-                    return;
-                }
-                let old = a.compact();
-                a.state = state;
-                if let Some(worker) = &a.context_worker {
-                    let _ = worker
-                        .tx
-                        .send(context::Command::Enable(a.state.context_aware));
-                }
-                a.game_active = a.state.context_aware && a.game_foreground;
-                let index = SendMessageW(GetDlgItem(hwnd, 308), CB_GETCURSEL, 0, 0) as usize;
-                let saved = a.clipboard.configure(
-                    checked(hwnd, 307),
-                    RETENTION.get(index).copied().unwrap_or(168),
-                );
-                a.eyes.update(false, Instant::now());
-                a.compact_changed(old);
-                a.draw();
-                SetWindowTextW(
-                    GetDlgItem(hwnd, 309),
-                    wide(if saved {
-                        "Settings saved."
-                    } else {
-                        "Clipboard settings could not be saved."
-                    })
-                    .as_ptr(),
-                );
-            });
-            return 0;
-        }
-    }
-    if msg == WM_CLOSE {
-        APP.with(|cell| {
-            if let Ok(mut guard) = cell.try_borrow_mut() {
-                if let Some(a) = guard.as_mut() {
-                    if a.dialog == hwnd {
-                        a.dialog = null_mut();
-                    }
-                }
+    let value = !s.value(id);
+    match s.tab {
+        0 => match id {
+            0 => s.startup = value,
+            1 => s.draft.mascot = value,
+            2 => s.draft.minimal = value,
+            3 => s.draft.network_notifications = value,
+            4 => s.draft.device_notifications = value,
+            _ => s.draft.water_reminders = value,
+        },
+        1 => {
+            if id < 7 {
+                s.draft.pages[id] = value;
+            } else {
+                s.draft.launcher_enabled = value;
             }
-        });
-        DestroyWindow(hwnd);
-        return 0;
+        }
+        2 => {
+            if id == 0 {
+                s.draft.context_aware = value;
+            } else {
+                s.draft.context_features[id - 1] = value;
+            }
+        }
+        _ => s.history = value,
     }
-    DefWindowProcW(hwnd, msg, w, l)
+    s.status = "Unsaved changes".into();
+    a.draw();
+}
+pub unsafe fn retention(a: &mut App) {
+    if let Some(s) = a.settings.as_mut().filter(|s| !s.closing) {
+        let i = RETENTION
+            .iter()
+            .position(|v| *v == s.retention)
+            .unwrap_or(2);
+        s.retention = RETENTION[(i + 1) % RETENTION.len()];
+        s.status = "Unsaved changes".into();
+    }
+    a.draw();
+}
+// Preserve task/water/shelf changes made since the draft was opened.
+fn preferences(current: &State, draft: &State) -> State {
+    let mut state = current.clone();
+    state.pages = draft.pages;
+    state.launcher_enabled = draft.launcher_enabled;
+    state.context_features = draft.context_features;
+    state.context_aware = draft.context_aware;
+    state.mascot = draft.mascot;
+    state.minimal = draft.minimal;
+    state.network_notifications = draft.network_notifications;
+    state.device_notifications = draft.device_notifications;
+    state.water_reminders = draft.water_reminders;
+    if state.water_reminders && !current.water_reminders {
+        state.schedule_water();
+    }
+    state
+}
+pub unsafe fn save(a: &mut App) {
+    let Some(s) = a.settings.as_ref().filter(|s| !s.closing) else {
+        return;
+    };
+    if !s.draft.pages[6] && a.capture.recording() {
+        a.settings.as_mut().unwrap().status = "Stop the recording before disabling Capture.".into();
+        a.draw();
+        return;
+    }
+    let state = preferences(&a.state, &s.draft);
+    let (start, history, retention) = (s.startup, s.history, s.retention);
+    if start != startup() {
+        set_startup(start);
+    }
+    if start != startup() {
+        a.settings.as_mut().unwrap().status = "Could not update Windows startup.".into();
+        a.draw();
+        return;
+    }
+    if let Err(error) = a.store.save(&state) {
+        log(&error);
+        a.settings.as_mut().unwrap().status = "Could not save settings. Please try again.".into();
+        a.draw();
+        return;
+    }
+    let old = a.compact();
+    let launcher_changed = state.launcher_enabled != a.state.launcher_enabled;
+    let master_changed = state.context_aware != a.state.context_aware;
+    let context_changed = master_changed
+        || [state.context_feature(1), state.context_feature(2)]
+            != [a.state.context_feature(1), a.state.context_feature(2)];
+    a.state = state;
+    a.clipboard.suspended = !a.state.pages[5];
+    a.clipboard.new_preview = None;
+    let saved = a.clipboard.configure(history, retention);
+    if context_changed {
+        if let Some(worker) = &a.context_worker {
+            if master_changed {
+                let _ = worker
+                    .tx
+                    .send(context::Command::Enable(a.state.context_aware));
+            }
+            let _ = worker.tx.send(context::Command::Features([
+                a.state.context_feature(1),
+                a.state.context_feature(2),
+            ]));
+        }
+        if !a.state.context_feature(1) {
+            a.context.microphone = None;
+            a.context.error.clear();
+        }
+        if !a.state.context_feature(2) {
+            a.context.download = None;
+            a.context.finished = None;
+        }
+    }
+    a.game_active = a.state.context_feature(3) && a.game_foreground;
+    if !a.state.pages[1] && a.focus.running {
+        a.focus.toggle();
+    }
+    if a.state.pages[0] && a.worker.is_none() && !a.preview {
+        a.worker = Some(MediaWorker::start(a.hwnd as isize));
+    } else if !a.state.pages[0] {
+        a.worker = None;
+        a.media = MediaState::default();
+        a.current_art = 0;
+        if let Some(r) = &mut a.renderer {
+            r.remove_image("album");
+        }
+    }
+    if !a.state.pages[a.page] {
+        a.page = a.state.active_pages().first().copied().unwrap_or(0);
+    }
+    if launcher_changed && !a.synthetic_input && !a.preview {
+        UnregisterHotKey(a.hwnd, 2);
+        if a.state.launcher_enabled {
+            launcher::register(a);
+        }
+    }
+    if !a.state.launcher_enabled {
+        a.launcher_worker = None;
+    }
+    a.eyes.update(false, Instant::now());
+    a.compact_changed(old);
+    a.settings.as_mut().unwrap().status = if saved {
+        "Settings saved"
+    } else {
+        "Clipboard settings could not be saved. Retry Save."
+    }
+    .into();
+    a.draw();
+}
+pub unsafe fn key(a: &mut App, key: u16) {
+    let Some(s) = a.settings.as_mut().filter(|s| !s.closing) else {
+        return;
+    };
+    match key {
+        VK_ESCAPE => close(a),
+        VK_LEFT | VK_RIGHT => {
+            let index = (s.tab + if key == VK_RIGHT { 1 } else { 3 }) % 4;
+            tab(a, index);
+        }
+        VK_TAB | VK_DOWN | VK_UP => {
+            let count = s.count() + 2;
+            let backwards = key == VK_UP || (key == VK_TAB && GetKeyState(VK_SHIFT as i32) < 0);
+            s.focus = if s.focus == usize::MAX {
+                if backwards {
+                    count - 1
+                } else {
+                    0
+                }
+            } else {
+                (s.focus + if backwards { count - 1 } else { 1 }) % count
+            };
+            a.draw();
+        }
+        VK_SPACE => {
+            let focus = s.focus;
+            if focus == s.count() {
+                close(a);
+            } else if focus == s.count() + 1 {
+                save(a);
+            } else if s.tab == 3 && focus == 1 {
+                retention(a);
+            } else {
+                toggle(a, focus);
+            }
+        }
+        VK_RETURN => save(a),
+        _ => {}
+    }
+}
+pub fn retention_label(hours: u32) -> &'static str {
+    match hours {
+        1 => "1 hour",
+        24 => "1 day",
+        720 => "30 days",
+        0 => "Never",
+        _ => "7 days",
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn old_profiles_enable_new_features() {
+        let state: State = serde_json::from_str(r#"{"Mascot":false}"#).unwrap();
+        assert_eq!(state.active_pages(), (0..7).collect::<Vec<_>>());
+        assert!(state.launcher_enabled && state.context_features.iter().all(|on| *on));
+        assert!(!state.mascot);
+    }
+    #[test]
+    fn save_preserves_live_user_data_and_all_pages_can_be_disabled() {
+        let mut current = State::default();
+        let mut draft = current.clone();
+        draft.pages = [false; 7];
+        current.drink();
+        current.todos.push(model::Todo {
+            title: "Keep this task".into(),
+            ..Default::default()
+        });
+        let saved = preferences(&current, &draft);
+        assert!(saved.active_pages().is_empty());
+        assert_eq!(saved.water.len(), 1);
+        assert_eq!(saved.todos[0].title, "Keep this task");
+        assert!(!saved.context_feature(0));
+    }
 }

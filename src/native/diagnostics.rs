@@ -381,6 +381,112 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
         results
             .push("PASS launcher Enter executes a Luma command and Escape animates closed".into());
         let sample_time = Local::now();
+        let saved_state = a.state.clone();
+        let history = a.clipboard.index.enabled;
+        settings::open(a);
+        assert!(a.settings.is_some() && a.dialog.is_null() && a.launcher.is_none());
+        assert_eq!(a.open_anim.unwrap().to, (settings::WIDTH, settings::HEIGHT));
+        a.open_anim.as_mut().unwrap().start = Instant::now() - Duration::from_millis(400);
+        a.animation_tick();
+        for tab in 0..4 {
+            settings::tab(a, tab);
+            a.renderer
+                .as_ref()
+                .unwrap()
+                .save_png(&root.join(format!("screenshots/settings-{tab}.png")))?;
+        }
+        assert!(!a.frame_clock.active());
+        a.hover = false;
+        a.closing = Some(Instant::now() - Duration::from_secs(1));
+        a.animation_tick();
+        assert!(a.settings.is_some() && a.open_anim.is_none() && a.closing.is_none());
+        results.push("PASS Settings morphs inside the notch, renders four tabs and stays open without an idle frame timer".into());
+        let previous_context = a.context.clone();
+        a.context.microphone = Some(context::Microphone {
+            id: "settings-fixture".into(),
+            app: "Zoom".into(),
+            muted: false,
+        });
+        a.context.download = Some(context::Download {
+            name: "settings-fixture.zip".into(),
+            bytes: 200,
+            count: 1,
+            stalled: false,
+        });
+        settings::save(a);
+        assert!(a.context.microphone.is_some() && a.context.download.is_some());
+        a.settings.as_mut().unwrap().draft.context_features[1] = false;
+        a.settings.as_mut().unwrap().draft.context_features[2] = false;
+        a.settings.as_mut().unwrap().draft.launcher_enabled = false;
+        settings::save(a);
+        assert!(
+            a.state.context_aware && a.context.microphone.is_none() && a.context.download.is_none()
+        );
+        // Settings itself stays available even when the launcher is switched off.
+        a.settings = None;
+        launcher::open(a);
+        assert!(a.launcher.is_none() && a.launcher_worker.is_none());
+        settings::open(a);
+        a.settings.as_mut().unwrap().draft = saved_state.clone();
+        settings::save(a);
+        a.context = previous_context;
+        results.push("PASS individual context and launcher switches apply; unrelated saves preserve active context".into());
+        settings::tab(a, 1);
+        for i in 0..7 {
+            settings::toggle(a, i);
+        }
+        settings::save(a);
+        assert!(a.state.active_pages().is_empty() && a.clipboard.suspended && a.worker.is_none());
+        settings::close(a);
+        a.open_anim.as_mut().unwrap().start = Instant::now() - Duration::from_millis(400);
+        a.animation_tick();
+        a.open();
+        assert!(!a.hits.iter().any(|h| matches!(
+            h.action,
+            Action::Dot(_) | Action::Page(_) | Action::MediaPlay
+        )));
+        assert!(a.hits.iter().any(|h| h.action == Action::Settings));
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join("screenshots/settings-empty-notch.png"))?;
+        a.step_page(1);
+        a.add_files(vec![root.join("not-added.txt").to_string_lossy().into()]);
+        todo::begin(a, None);
+        a.begin_capture(capture::Task::Screenshot, false);
+        assert!(a.todo_editor.is_none() && !a.capture.busy && !a.capture.selecting);
+        results.push("PASS disabling all pages leaves Settings reachable and blocks hidden features, capture and clipboard collection".into());
+        settings::open(a);
+        a.settings.as_mut().unwrap().draft = saved_state.clone();
+        // Keep only Focus and Tasks to exercise stable IDs and circular navigation.
+        a.settings.as_mut().unwrap().draft.pages = [false, true, false, false, true, false, false];
+        settings::save(a);
+        settings::close(a);
+        a.open_anim.as_mut().unwrap().start = Instant::now() - Duration::from_millis(400);
+        a.animation_tick();
+        a.open();
+        a.open_anim = None;
+        a.page = 1;
+        a.step_page(1);
+        assert_eq!(a.page, 4);
+        a.transition = None;
+        a.step_page(1);
+        assert_eq!(a.page, 1);
+        a.transition = None;
+        a.step_page(-1);
+        assert_eq!(a.page, 4);
+        a.transition = None;
+        a.queued = None;
+        results.push("PASS navigation skips disabled pages in both directions while retaining original page IDs".into());
+        settings::open(a);
+        a.settings.as_mut().unwrap().draft = saved_state;
+        a.settings.as_mut().unwrap().history = history;
+        settings::save(a);
+        settings::close(a);
+        a.open_anim.as_mut().unwrap().start = Instant::now() - Duration::from_millis(400);
+        a.animation_tick();
+        a.open_anim = None;
+        a.frame_clock.stop();
         for (id, kind, text, pinned) in [
             ("1111111111111111", "text", "A pinned clipboard note", true),
             (

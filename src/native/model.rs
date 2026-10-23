@@ -38,6 +38,10 @@ pub struct WaterEntry {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
 pub struct State {
+    pub pages: [bool; 7],
+    pub launcher_enabled: bool,
+    // Clipboard preview, microphone, downloads, game minimal mode.
+    pub context_features: [bool; 4],
     pub mascot: bool,
     pub context_aware: bool,
     pub network_notifications: bool,
@@ -56,6 +60,9 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            pages: [true; 7],
+            launcher_enabled: true,
+            context_features: [true; 4],
             mascot: true,
             context_aware: true,
             network_notifications: true,
@@ -74,6 +81,16 @@ impl Default for State {
     }
 }
 impl State {
+    pub fn active_pages(&self) -> Vec<usize> {
+        self.pages
+            .iter()
+            .enumerate()
+            .filter_map(|(i, on)| on.then_some(i))
+            .collect()
+    }
+    pub fn context_feature(&self, index: usize) -> bool {
+        self.context_aware && self.context_features[index] && (index != 0 || self.pages[5])
+    }
     pub fn normalize(&mut self) {
         self.bottle_ml = self.bottle_ml.clamp(100, 2000);
         self.goal_ml = self.goal_ml.clamp(500, 6000);

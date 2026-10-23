@@ -585,7 +585,7 @@ pub struct Session {
     pub closing: bool,
     seq: u64,
     surrogate: Option<u16>,
-    previous: HWND,
+    pub(crate) previous: HWND,
 }
 impl Session {
     fn new() -> Self {
@@ -623,6 +623,9 @@ pub unsafe fn register(a: &mut App) {
     log(&format!("Launcher shortcut: {}", a.launcher_shortcut));
 }
 pub unsafe fn open(a: &mut App) {
+    if !a.state.launcher_enabled || a.settings.is_some() {
+        return;
+    }
     if !a.dialog.is_null() {
         ShowWindow(a.dialog, SW_RESTORE);
         SetForegroundWindow(a.dialog);
@@ -809,6 +812,23 @@ pub unsafe fn execute(a: &mut App, index: usize) {
         return;
     };
     if entry.kind == Kind::Command {
+        if entry.target == "settings" {
+            settings::open(a);
+            return;
+        }
+        let page = match entry.target.as_str() {
+            "clipboard" => Some(5),
+            "task" => Some(4),
+            "focus" => Some(1),
+            "screenshot" | "screenshot-full" => Some(6),
+            _ => None,
+        };
+        if page.is_some_and(|page| !a.state.pages[page]) {
+            a.launcher.as_mut().unwrap().error =
+                "This feature is disabled. Enable it in Settings.".into();
+            a.draw();
+            return;
+        }
         close(a, false);
         a.launcher = None;
         a.open_anim = None;

@@ -74,10 +74,12 @@ try:
     u.SendMessageW(hwnd,0x2a3,0x40000000,0);time.sleep(.7)
     type_query('>settings')
     u.SendMessageW(hwnd,0x100,0x0d,0)
-    wait(lambda:windows('Luma Settings') and u.GetDlgItem(windows('Luma Settings')[0],311))
+    time.sleep(.5)
+    assert windows('Luma')==[hwnd] and not windows('Luma Settings')
+    u.SendMessageW(hwnd,0x100,0x0d,0)
+    wait(lambda:(root/'state.json').exists())
     results.append('PASS hotkey handler opens the palette, pointer leave preserves typing and Enter executes Settings')
-    settings=windows('Luma Settings')[0]
-    u.PostMessageW(settings,0x10,0,0);time.sleep(.15)
+    u.SendMessageW(hwnd,0x100,0x1b,0);time.sleep(.4)
     u.PostMessageW(hwnd,0x10,0,0)
     assert p.wait(timeout=8)==0
     p=subprocess.Popen([str(app),'--launcher'],env=env)

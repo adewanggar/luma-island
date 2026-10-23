@@ -54,6 +54,7 @@ impl MicrophoneNotice {
 }
 pub enum Command {
     Enable(bool),
+    Features([bool; 2]),
     Mute(String, bool),
     Stop,
 }
@@ -78,6 +79,7 @@ impl Worker {
             let mut snapshot = Snapshot::default();
             let mut previous = Snapshot::default();
             let mut enabled = enabled;
+            let mut features = [true; 2];
             let mut ticks = 0u32;
             loop {
                 match commands.recv_timeout(Duration::from_secs(1)) {
@@ -89,8 +91,20 @@ impl Worker {
                         }
                         downloads.reset();
                     }
+                    Ok(Command::Features(on)) => {
+                        if features[0] != on[0] {
+                            snapshot.microphone = None;
+                            snapshot.error.clear();
+                        }
+                        if features[1] != on[1] {
+                            snapshot.download = None;
+                            snapshot.finished = None;
+                            downloads.reset();
+                        }
+                        features = on;
+                    }
                     Ok(Command::Mute(id, muted)) => {
-                        if enabled && audio {
+                        if enabled && features[0] && audio {
                             snapshot.error = match set_mute(&id, muted) {
                                 Ok(()) => String::new(),
                                 Err(e) => format!("Could not change microphone: {e}"),
@@ -101,12 +115,14 @@ impl Worker {
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
                 }
                 if enabled {
-                    if audio && com && ticks % 2 == 0 {
+                    if features[0] && audio && com && ticks % 2 == 0 {
                         snapshot.microphone = microphone().ok().flatten();
                     }
-                    let (download, finished) = downloads.poll();
-                    snapshot.download = download;
-                    snapshot.finished = finished;
+                    if features[1] {
+                        let (download, finished) = downloads.poll();
+                        snapshot.download = download;
+                        snapshot.finished = finished;
+                    }
                 }
                 ticks = ticks.wrapping_add(1);
                 if snapshot != previous {
@@ -527,6 +543,28 @@ pub fn integration_check(root: &std::path::Path) -> Result<Vec<String>, String> 
     wait(&|s| s.download.is_some())?;
     worker
         .tx
+        .send(Command::Features([true, false]))
+        .map_err(|e| e.to_string())?;
+    wait(&|s| s.download.is_none() && s.finished.is_none())?;
+    std::fs::write(folder.join("cancel.part"), vec![2u8; 4000]).map_err(|e| e.to_string())?;
+    thread::sleep(Duration::from_millis(1200));
+    if worker
+        .rx
+        .try_iter()
+        .any(|s| s.download.is_some() || s.finished.is_some())
+    {
+        return Err("Disabled download feature still produced a card".into());
+    }
+    worker
+        .tx
+        .send(Command::Features([true, true]))
+        .map_err(|e| e.to_string())?;
+    // Let the re-enabled monitor establish its silent baseline before a new file arrives.
+    thread::sleep(Duration::from_millis(1200));
+    std::fs::write(folder.join("enabled.part"), b"new download").map_err(|e| e.to_string())?;
+    wait(&|s| s.download.is_some())?;
+    worker
+        .tx
         .send(Command::Enable(false))
         .map_err(|e| e.to_string())?;
     wait(&|s| s.download.is_none() && s.finished.is_none())?;
@@ -537,5 +575,7 @@ pub fn integration_check(root: &std::path::Path) -> Result<Vec<String>, String> 
         "PASS growing partial file updates the downloaded byte count".into(),
         "PASS final rename reports completion without a fabricated percentage".into(),
         "PASS disabling activity detection clears the card and the worker exits cleanly".into(),
+        "PASS independent download toggle stops monitoring and re-enables with a silent baseline"
+            .into(),
     ])
 }

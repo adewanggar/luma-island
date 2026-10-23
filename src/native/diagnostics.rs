@@ -44,6 +44,45 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
         a.animation_tick();
         assert!(a.hover_buttons.is_empty() && !a.frame_clock.active());
         results.push("PASS subtle button hover zoom eases in/out and stops its frame timer".into());
+        let synthetic = a.synthetic_input;
+        a.synthetic_input = false;
+        a.expanded = false;
+        a.draw();
+        let initial = (a.window_width, a.window_height);
+        a.show_peek("Devices", "Drive E: connected", MINT, false);
+        assert_eq!(a.open_anim.unwrap().from, initial);
+        assert_eq!(a.open_anim.unwrap().to, (360.0, 60.0));
+        a.open_anim.as_mut().unwrap().start = Instant::now() - Duration::from_millis(180);
+        a.draw();
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join("screenshots/notification-opening.png"))?;
+        let intermediate = a.open_anim.unwrap().size();
+        a.show_peek("Network", "Connected", MINT, false);
+        assert!((a.open_anim.unwrap().from.0 - intermediate.0).abs() < 3.0);
+        a.open_anim.as_mut().unwrap().start = Instant::now() - Duration::from_millis(400);
+        a.animation_tick();
+        assert!(a.peek.is_some() && a.open_anim.is_none() && !a.frame_clock.active());
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join("screenshots/notification-open.png"))?;
+        a.dismiss_peek();
+        assert!(a.peek.is_some() && a.open_anim.unwrap().closing);
+        a.open_anim.as_mut().unwrap().start = Instant::now() - Duration::from_millis(320);
+        a.animation_tick();
+        assert!(a.peek.is_none() && !a.expanded && !a.frame_clock.active());
+        assert_eq!((a.window_width, a.window_height), a.closed_size());
+        a.show_peek("Devices", "USB connected", MINT, false);
+        a.open();
+        assert!(a.peek.is_none() && a.expanded && !a.open_anim.unwrap().closing);
+        a.open_anim = None;
+        a.frame_clock.stop();
+        a.synthetic_input = synthetic;
+        results.push(
+            "PASS notification morph, interruption, animated dismissal and hover takeover".into(),
+        );
         let sample_time = Local::now();
         for (id, kind, text, pinned) in [
             ("1111111111111111", "text", "A pinned clipboard note", true),

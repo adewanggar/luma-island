@@ -507,6 +507,10 @@ impl App {
         {
             return;
         }
+        let from = self
+            .open_anim
+            .map(|m| m.size())
+            .unwrap_or((self.window_width, self.window_height));
         self.peek = Some(Peek {
             title: title.into(),
             subtitle: subtitle.into(),
@@ -517,8 +521,34 @@ impl App {
         self.expanded = false;
         self.transition = None;
         self.queued = None;
-        self.open_anim = None;
+        self.closing = None;
+        self.open_anim = Some(motion::ShapeMotion {
+            start: Instant::now(),
+            duration: Duration::from_millis(380),
+            from,
+            to: (360.0, 60.0),
+            closing: false,
+        });
+        self.animate();
         self.draw();
+    }
+    pub unsafe fn dismiss_peek(&mut self) {
+        if self.peek.is_none() || self.open_anim.is_some_and(|m| m.closing) {
+            return;
+        }
+        let from = self
+            .open_anim
+            .map(|m| m.size())
+            .unwrap_or((self.window_width, self.window_height));
+        self.open_anim = Some(motion::ShapeMotion {
+            start: Instant::now(),
+            duration: Duration::from_millis(300),
+            from,
+            to: self.closed_size(),
+            closing: true,
+        });
+        self.closing = None;
+        self.animate();
     }
     pub unsafe fn hit(&self, x: f32, y: f32) -> Option<Action> {
         self.hits
@@ -808,8 +838,7 @@ impl App {
             .as_ref()
             .is_some_and(|p| Instant::now() >= p.until)
         {
-            self.peek = None;
-            self.draw();
+            self.dismiss_peek();
         }
         if self.focus.tick() {
             MessageBeep(MB_OK);
@@ -943,6 +972,7 @@ impl App {
             } else {
                 self.open_anim = None;
                 if motion.closing {
+                    self.peek = None;
                     self.expanded = false;
                     self.lyrics = false;
                 }

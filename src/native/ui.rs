@@ -36,12 +36,34 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
     a.window_width = w;
     a.window_height = h;
     let left = (640.0 - w) / 2.0;
-    r.notch(left, w, h, if h > 60.0 { 32.0 } else { h.min(28.0) / 2.0 });
+    r.notch(
+        left,
+        w,
+        h,
+        h.min(28.0) / 2.0 + ((h - 60.0) / 104.0).clamp(0.0, 1.0) * 18.0,
+    );
     let clip = r.save();
     r.clip(left, 0.0, w, h);
     r.ox = left;
     if let Some(p) = &a.peek {
-        r.ring(35.0, 30.0, 22.0, 1.0, p.color, 2.0, false);
+        let visibility = a
+            .open_anim
+            .map(|m| {
+                let t =
+                    (m.start.elapsed().as_secs_f32() / m.duration.as_secs_f32()).clamp(0.0, 1.0);
+                if m.closing {
+                    1.0 - easing((t * 1.5).min(1.0))
+                } else {
+                    easing(((t - 0.15) / 0.65).clamp(0.0, 1.0))
+                }
+            })
+            .unwrap_or(1.0);
+        let tint =
+            |color: u32| ((visibility * ((color >> 24) as f32)) as u32) << 24 | (color & 0xffffff);
+        // Keep notification contents centered while its container changes width.
+        r.ox = left + (w - 360.0) / 2.0;
+        r.oy = -5.0 * (1.0 - visibility);
+        r.ring(35.0, 30.0, 22.0, 1.0, tint(p.color), 2.0, false);
         r.text(
             if p.water { "♦" } else { "●" },
             24.0,
@@ -49,7 +71,7 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
             30.0,
             25.0,
             true,
-            p.color,
+            tint(p.color),
         );
         r.text(
             &p.title,
@@ -58,7 +80,7 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
             if p.water { 130.0 } else { 270.0 },
             14.0,
             true,
-            WHITE,
+            tint(WHITE),
         );
         r.text(
             &p.subtitle,
@@ -67,9 +89,9 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
             if p.water { 130.0 } else { 270.0 },
             11.0,
             false,
-            DIM,
+            tint(DIM),
         );
-        if p.water {
+        if p.water && visibility > 0.9 {
             button(
                 a,
                 r,
@@ -93,6 +115,7 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
                 Action::Drink,
             );
         }
+        r.oy = 0.0;
         r.restore(clip);
         return;
     }

@@ -267,6 +267,119 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
         a.synthetic_input = synthetic;
         a.frame_clock.stop();
         results.push("PASS context clipboard preview, mic controls, download progress, game priority and opt-out".into());
+        let palette_root = root.join("launcher-fixture");
+        let palette_docs = palette_root.join("Documents");
+        let palette_apps = palette_root.join("Programs");
+        std::fs::create_dir_all(&palette_docs).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&palette_apps).map_err(|e| e.to_string())?;
+        std::fs::write(palette_docs.join("Luma report 🎧.txt"), b"fixture")
+            .map_err(|e| e.to_string())?;
+        std::fs::write(palette_apps.join("Fixture Editor.lnk"), b"not executed")
+            .map_err(|e| e.to_string())?;
+        a.launcher_worker = Some(launcher::Worker::start(
+            0,
+            vec![palette_docs],
+            vec![palette_apps],
+            false,
+        ));
+        launcher::open(a);
+        assert!(a.launcher.is_some() && a.todo_editor.is_none() && a.dialog.is_null());
+        a.open_anim.as_mut().unwrap().start = Instant::now() - Duration::from_millis(400);
+        a.animation_tick();
+        assert_eq!(
+            (a.window_width, a.window_height),
+            (launcher::WIDTH, launcher::HEIGHT)
+        );
+        assert!(!a.frame_clock.active());
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join("screenshots/launcher.png"))?;
+        unsafe fn palette_query(
+            a: &mut App,
+            text: &str,
+            accept: impl Fn(&launcher::Session) -> bool,
+        ) {
+            a.launcher.as_mut().unwrap().field = todo::TextField::default();
+            for unit in text.encode_utf16() {
+                launcher::character(a, unit);
+            }
+            let until = Instant::now() + Duration::from_secs(3);
+            loop {
+                launcher::poll(a);
+                if a.launcher.as_ref().is_some_and(|s| !s.busy && accept(s)) {
+                    break;
+                }
+                assert!(
+                    Instant::now() < until,
+                    "Launcher fixture query did not settle: {text}"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        palette_query(a, "Fixture", |s| {
+            s.results.iter().any(|e| e.title == "Fixture Editor")
+        });
+        launcher::key(a, VK_DOWN);
+        launcher::key(a, VK_UP);
+        palette_query(a, "/report", |s| {
+            s.results.iter().any(|e| e.title == "Luma report 🎧.txt")
+        });
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join("screenshots/launcher-files.png"))?;
+        results.push("PASS command palette renders inside the notch and finds app/file fixtures without a popup".into());
+        palette_query(a, "example.com", |s| {
+            s.results.iter().any(|e| e.kind == launcher::Kind::Website)
+        });
+        let website = a
+            .launcher
+            .as_ref()
+            .unwrap()
+            .results
+            .iter()
+            .position(|e| e.kind == launcher::Kind::Website)
+            .unwrap();
+        launcher::pin(a, website);
+        assert!(launcher::load(&root)
+            .iter()
+            .any(|e| e.target == "https://example.com"));
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join("screenshots/launcher-website.png"))?;
+        a.launcher.as_mut().unwrap().results = vec![launcher::Entry {
+            title: "Missing fixture".into(),
+            target: root
+                .join("missing-launcher-file.txt")
+                .to_string_lossy()
+                .to_string(),
+            kind: launcher::Kind::File,
+        }];
+        launcher::execute(a, 0);
+        assert!(a
+            .launcher
+            .as_ref()
+            .is_some_and(|s| !s.error.is_empty() && !s.closing));
+        results.push(
+            "PASS launcher favorites persist and missing targets report an inline error".into(),
+        );
+        palette_query(a, ">clipboard", |s| {
+            s.results.iter().any(|e| e.target == "clipboard")
+        });
+        launcher::key(a, VK_RETURN);
+        assert!(a.launcher.is_none() && a.page == 5 && a.expanded);
+        a.open_anim = None;
+        launcher::open(a);
+        launcher::key(a, VK_ESCAPE);
+        assert!(a.launcher.as_ref().unwrap().closing);
+        a.open_anim.as_mut().unwrap().start = Instant::now() - Duration::from_millis(400);
+        a.animation_tick();
+        assert!(a.launcher.is_none() && !a.frame_clock.active());
+        a.launcher_worker = None;
+        results
+            .push("PASS launcher Enter executes a Luma command and Escape animates closed".into());
         let sample_time = Local::now();
         for (id, kind, text, pinned) in [
             ("1111111111111111", "text", "A pinned clipboard note", true),

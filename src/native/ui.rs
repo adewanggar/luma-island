@@ -8,7 +8,9 @@ const EDGE: u32 = 0xff222b38;
 pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
     r.clear();
     a.hits.clear();
-    let mut w = if a.expanded {
+    let mut w = if a.launcher.is_some() {
+        launcher::WIDTH
+    } else if a.expanded {
         if a.lyrics {
             520.0
         } else {
@@ -21,7 +23,9 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
     } else {
         150.0
     };
-    let mut h = if a.expanded {
+    let mut h = if a.launcher.is_some() {
+        launcher::HEIGHT
+    } else if a.expanded {
         OPEN_HEIGHT
     } else if a.peek.is_some() {
         60.0
@@ -45,6 +49,11 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
     let clip = r.save();
     r.clip(left, 0.0, w, h);
     r.ox = left;
+    if a.launcher.is_some() {
+        launcher_panel(a, r, w, h);
+        r.restore(clip);
+        return;
+    }
     if let Some(p) = a.peek.as_ref().filter(|p| p.kind != PeekKind::Normal) {
         let kind = p.kind;
         let title = p.title.clone();
@@ -1621,5 +1630,170 @@ unsafe fn lyrics(a: &mut App, r: &mut Renderer) {
             h: 23.0,
             action: Action::Lyric(i),
         });
+    }
+}
+
+unsafe fn launcher_panel(a: &mut App, r: &mut Renderer, w: f32, h: f32) {
+    let Some(s) = a.launcher.as_ref() else {
+        return;
+    };
+    r.ox += (w - launcher::WIDTH) / 2.0;
+    r.text("LAUNCHER", 24.0, 4.0, 140.0, 8.0, true, DIM);
+    let query_clip = r.save();
+    r.clip(r.ox + 24.0, 21.0, 470.0, 31.0);
+    let f = &s.field;
+    let caret = r.text_width(&f.chars[..f.cursor].iter().collect::<String>(), 14.0, false);
+    let scroll = (caret - 450.0).max(0.0);
+    let range = f.range();
+    if !range.is_empty() {
+        let x = r.text_width(
+            &f.chars[..range.start].iter().collect::<String>(),
+            14.0,
+            false,
+        );
+        let end = r.text_width(
+            &f.chars[..range.end].iter().collect::<String>(),
+            14.0,
+            false,
+        );
+        r.rect(30.0 + x - scroll, 24.0, end - x, 20.0, 0xff294a42);
+    }
+    let text = f.text();
+    r.text(
+        if text.is_empty() {
+            "Search apps, files, commands or a website…"
+        } else {
+            &text
+        },
+        30.0 - scroll,
+        22.0,
+        10000.0,
+        14.0,
+        false,
+        if text.is_empty() { DIM } else { WHITE },
+    );
+    if !s.closing && (a.preview || s.blink.elapsed().as_millis() % 1000 < 500) {
+        r.rect(30.0 + caret - scroll, 25.0, 1.0, 18.0, MINT);
+    }
+    r.restore(query_clip);
+    r.line(24.0, 57.0, 536.0, 57.0, 0xff28302e, 1.0);
+    a.hits.push(Hit {
+        x: r.ox + 24.0,
+        y: 18.0,
+        w: 470.0,
+        h: 35.0,
+        action: Action::LauncherQuery,
+    });
+    let error = s.error.clone();
+    let start = s.selected.saturating_sub(launcher::VISIBLE - 1);
+    let selected = s.selected;
+    let entries: Vec<_> = s
+        .results
+        .iter()
+        .enumerate()
+        .skip(start)
+        .take(launcher::VISIBLE)
+        .map(|(i, e)| (i, e.clone()))
+        .collect();
+    let busy = s.busy;
+    let limited = s.limited;
+    let empty = s.results.is_empty();
+    if empty {
+        r.text(
+            if busy {
+                "Searching…"
+            } else {
+                "No matches. Try another name or paste a website URL."
+            },
+            30.0,
+            91.0,
+            495.0,
+            12.0,
+            false,
+            DIM,
+        );
+    }
+    for (row, (index, entry)) in entries.into_iter().enumerate() {
+        let y = 67.0 + row as f32 * 35.0;
+        if index == selected {
+            r.round_rect(17.0, y, 526.0, 33.0, 7.0, 0xff17231f, None);
+        }
+        r.text(
+            match entry.kind {
+                launcher::Kind::App => "APP",
+                launcher::Kind::File => "FILE",
+                launcher::Kind::Website => "WEB",
+                launcher::Kind::Command => ">",
+            },
+            27.0,
+            y + 10.0,
+            35.0,
+            8.0,
+            true,
+            MINT,
+        );
+        r.text(
+            &entry.title,
+            70.0,
+            y + 1.0,
+            422.0,
+            12.0,
+            index == selected,
+            WHITE,
+        );
+        r.text(&entry.detail(), 70.0, y + 18.0, 422.0, 8.5, false, DIM);
+        a.hits.push(Hit {
+            x: r.ox + 20.0,
+            y,
+            w: 478.0,
+            h: 33.0,
+            action: Action::LauncherRun(index),
+        });
+        let pinned = a.launcher_favorites.iter().any(|e| e.key() == entry.key());
+        button(
+            a,
+            r,
+            if pinned { "★" } else { "☆" },
+            505.0,
+            y + 4.0,
+            29.0,
+            25.0,
+            0,
+            Action::LauncherPin(index),
+        );
+    }
+    let footer = if !error.is_empty() {
+        error
+    } else if limited {
+        "Partial results · narrow the name or use / for files".into()
+    } else if busy {
+        "Searching Desktop, Documents and Downloads…".into()
+    } else {
+        "↑↓ select   Enter open   Ctrl+D pin   Esc close   > commands   / files".into()
+    };
+    r.text(
+        &footer,
+        26.0,
+        h.min(launcher::HEIGHT) - 23.0,
+        if a.capture.recording() { 400.0 } else { 510.0 },
+        8.5,
+        false,
+        if a.launcher.as_ref().is_some_and(|s| !s.error.is_empty()) {
+            RED
+        } else {
+            DIM
+        },
+    );
+    if a.capture.recording() {
+        r.ellipse(468.0, 252.0, 5.0, 5.0, RED);
+        r.text(
+            &format_time(a.capture.seconds()),
+            480.0,
+            247.0,
+            58.0,
+            10.0,
+            true,
+            WHITE,
+        );
     }
 }

@@ -307,7 +307,7 @@ pub unsafe fn key(a: &mut App, key: u16) -> bool {
     a.draw();
     true
 }
-unsafe fn read_clipboard(hwnd: HWND) -> Option<String> {
+pub(crate) unsafe fn read_clipboard(hwnd: HWND) -> Option<String> {
     if OpenClipboard(hwnd) == 0 {
         return None;
     }
@@ -330,7 +330,7 @@ unsafe fn read_clipboard(hwnd: HWND) -> Option<String> {
     CloseClipboard();
     result
 }
-unsafe fn write_clipboard(hwnd: HWND, text: &str) {
+pub(crate) unsafe fn write_clipboard(hwnd: HWND, text: &str) {
     let utf = wide(text);
     let memory = GlobalAlloc(GMEM_MOVEABLE, utf.len() * 2);
     if memory.is_null() {

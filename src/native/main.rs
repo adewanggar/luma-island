@@ -10,6 +10,7 @@ mod dropfiles;
 mod eyes;
 mod foreground;
 mod graphics;
+mod launcher;
 mod media;
 mod model;
 mod motion;
@@ -52,6 +53,8 @@ pub const WM_FOREGROUND_CHANGED: u32 = WM_APP + 8;
 pub const PAGE_COUNT: usize = 7;
 pub const WM_SETTINGS: u32 = WM_APP + 9;
 pub const WM_CONTEXT_READY: u32 = WM_APP + 10;
+pub const WM_LAUNCHER: u32 = WM_APP + 11;
+pub const WM_LAUNCHER_RESULTS: u32 = WM_APP + 12;
 const BRIGHTNESS_GUID: windows_sys::core::GUID =
     windows_sys::core::GUID::from_u128(0x8ffee2c6_2d01_46be_adb9_398addc5b4ff);
 #[link(name = "iphlpapi")]
@@ -131,6 +134,9 @@ pub enum Action {
     CaptureOpenVideo,
     CaptureFolder(capture::Task),
     Snooze,
+    LauncherQuery,
+    LauncherRun(usize),
+    LauncherPin(usize),
     ContextOpen,
     ContextMute,
     Menu,
@@ -214,6 +220,11 @@ pub struct App {
     pub context_worker: Option<context::Worker>,
     pub context: context::Snapshot,
     pub context_status: String,
+    pub launcher: Option<launcher::Session>,
+    pub launcher_worker: Option<launcher::Worker>,
+    pub launcher_favorites: Vec<launcher::Entry>,
+    pub launcher_seq: u64,
+    pub launcher_shortcut: String,
     pub microphone_notice: context::MicrophoneNotice,
     pub context_started: Instant,
     pub foreground_enabled: bool,
@@ -244,6 +255,7 @@ impl App {
         let last_volume = audio_volume(&volume);
         let clipboard = clipboard::History::new(store.root.clone(), hwnd as isize);
         let capture = capture::Capture::new(store.root.clone());
+        let launcher_favorites = launcher::load(&store.root);
         Ok(Self {
             hwnd,
             scale,
@@ -290,6 +302,11 @@ impl App {
             context_worker: None,
             context: context::Snapshot::default(),
             context_status: String::new(),
+            launcher: None,
+            launcher_worker: None,
+            launcher_favorites,
+            launcher_seq: 0,
+            launcher_shortcut: "Alt + Space".into(),
             microphone_notice: context::MicrophoneNotice::default(),
             context_started: Instant::now(),
             foreground_enabled: !preview
@@ -466,6 +483,9 @@ impl App {
         self.draw();
     }
     pub unsafe fn collapse(&mut self) {
+        if self.launcher.is_some() {
+            return;
+        }
         if !self.dialog.is_null()
             || self.capture.selecting
             || self.capture.busy
@@ -496,6 +516,13 @@ impl App {
         self.draw();
     }
     pub unsafe fn navigate(&mut self, target: usize, direction: i32) {
+        if self.launcher.take().is_some() {
+            if let Some(worker) = &self.launcher_worker {
+                worker.cancel();
+            }
+            KillTimer(self.hwnd, 3);
+            self.expanded = false;
+        }
         let target = target % PAGE_COUNT;
         if self.transition.is_some() {
             self.queued = Some((target, direction));
@@ -544,6 +571,7 @@ impl App {
     ) {
         // Keep synthetic control runs independent of system volume/language/power overlays.
         if self.synthetic_input
+            || self.launcher.is_some()
             || self.game_active
             || self.capture.busy
             || self.capture.selecting
@@ -612,6 +640,9 @@ impl App {
     }
     pub unsafe fn action(&mut self, action: Action, x: f32) {
         match action {
+            Action::LauncherQuery => launcher::focus(self, x),
+            Action::LauncherRun(index) => launcher::execute(self, index),
+            Action::LauncherPin(index) => launcher::pin(self, index),
             Action::ContextOpen => {
                 let kind = self.peek.as_ref().map(|p| p.kind);
                 if kind == Some(PeekKind::Clipboard) {
@@ -901,6 +932,7 @@ impl App {
         let changed = self.clipboard.poll();
         if let Some(entry) = self.clipboard.new_preview.take() {
             if self.state.context_aware
+                && self.launcher.is_none()
                 && !self.expanded
                 && self.dialog.is_null()
                 && !self.game_active
@@ -979,6 +1011,7 @@ impl App {
             Instant::now(),
         );
         if !self.state.context_aware
+            || self.launcher.is_some()
             || self.game_active
             || self.capture.recording()
             || self.capture.busy
@@ -1088,6 +1121,7 @@ impl App {
     }
     fn eyes_eligible(&self) -> bool {
         self.state.mascot
+            && self.launcher.is_none()
             && (!self.state.context_aware || self.context.microphone.is_none())
             && !self.expanded
             && !self.hover
@@ -1244,7 +1278,10 @@ impl App {
         }
     }
     pub unsafe fn animation_tick(&mut self) {
-        if !self.dialog.is_null() || (self.page == 4 && self.todo_editor.is_some()) {
+        if !self.dialog.is_null()
+            || self.launcher.as_ref().is_some_and(|s| !s.closing)
+            || (self.page == 4 && self.todo_editor.is_some())
+        {
             self.closing = None;
         }
         if self
@@ -1282,6 +1319,7 @@ impl App {
             } else {
                 self.open_anim = None;
                 if motion.closing {
+                    self.launcher = None;
                     self.peek = None;
                     self.expanded = false;
                     self.lyrics = false;
@@ -1307,6 +1345,12 @@ impl App {
     pub unsafe fn menu(&mut self) {
         self.closing = None;
         let menu = CreatePopupMenu();
+        AppendMenuW(
+            menu,
+            MF_STRING,
+            109,
+            wide(format!("Quick launcher ({})", self.launcher_shortcut)).as_ptr(),
+        );
         AppendMenuW(menu, MF_STRING, 108, wide("Settings").as_ptr());
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         AppendMenuW(
@@ -1353,7 +1397,11 @@ impl App {
             null(),
         );
         DestroyMenu(menu);
+        if selected != 0 && selected != 109 && self.launcher.is_some() {
+            launcher::close(self, false);
+        }
         match selected {
+            109 => launcher::open(self),
             108 => settings::open(self),
             100 => set_startup(!startup()),
             101 => {
@@ -1369,7 +1417,7 @@ impl App {
                 self.draw();
             }
             103 => {
-                MessageBoxW(self.hwnd,wide("Luma 1.4.1\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
+                MessageBoxW(self.hwnd,wide("Luma 1.5.0\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
             }
             104 => {
                 PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
@@ -1501,6 +1549,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                 app.capture.poll();
                 windows_sys::Win32::System::DataExchange::RemoveClipboardFormatListener(hwnd);
                 UnregisterHotKey(hwnd, 1);
+                UnregisterHotKey(hwnd, 2);
                 app.save();
                 app.tray(false);
             }
@@ -1519,6 +1568,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
             | WM_MOUSEWHEEL
             | WM_MOUSEHWHEEL
             | WM_KEYDOWN
+            | WM_ACTIVATEAPP
             | WM_CHAR
             | WM_MEDIA
             | WM_TRAY
@@ -1527,6 +1577,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
             | WM_NETWORK
             | WM_SETTINGS
             | WM_CONTEXT_READY
+            | WM_LAUNCHER
+            | WM_LAUNCHER_RESULTS
             | WM_DEVICECHANGE
             | WM_POWERBROADCAST
             | WM_CLIPBOARD_READY
@@ -1575,7 +1627,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                 } else if w == 4 {
                     a.sample_network();
                 } else if w == 3 {
-                    if a.page == 4 && a.todo_editor.is_some() {
+                    if a.launcher.is_some() || (a.page == 4 && a.todo_editor.is_some()) {
                         a.draw();
                     } else {
                         KillTimer(a.hwnd, 3);
@@ -1612,7 +1664,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                     {
                         a.reconcile_context();
                     }
-                    if !a.peek.as_ref().is_some_and(|p| p.kind != PeekKind::Normal) {
+                    if a.launcher.is_none()
+                        && !a.peek.as_ref().is_some_and(|p| p.kind != PeekKind::Normal)
+                    {
                         a.open();
                     }
                 }
@@ -1694,6 +1748,10 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                 if a.last_wheel.elapsed() > Duration::from_millis(100) && a.dialog.is_null() {
                     a.last_wheel = Instant::now();
                     let delta = ((w >> 16) as u16 as i16) as i32;
+                    if a.launcher.is_some() {
+                        launcher::key(a, if delta < 0 { VK_DOWN } else { VK_UP });
+                        return;
+                    }
                     if a.lyrics {
                         a.lyric_scroll = (a.lyric_scroll + if delta < 0 { 1 } else { -1 }).max(0);
                         a.draw();
@@ -1732,8 +1790,18 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                     }
                 }
             }
-            WM_CHAR => todo::character(a, w as u16),
+            WM_CHAR => {
+                if a.launcher.is_some() {
+                    launcher::character(a, w as u16);
+                } else {
+                    todo::character(a, w as u16);
+                }
+            }
             WM_KEYDOWN => {
+                if a.launcher.is_some() {
+                    launcher::key(a, w as u16);
+                    return;
+                }
                 if !todo::key(a, w as u16) {
                     match w as u16 {
                         VK_LEFT => a.step_page(-1),
@@ -1819,6 +1887,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                     a.draw();
                 }
             }
+            WM_HOTKEY if w == 2 => launcher::open(a),
             WM_HOTKEY if w == 1 => {
                 a.capture.stop();
                 a.draw();
@@ -1850,8 +1919,18 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                     SetTimer(hwnd, 5, 900, None);
                 }
             }
+            WM_ACTIVATEAPP if w == 0 && a.launcher.is_some() && !a.synthetic_input => {
+                launcher::close(a, false)
+            }
+            WM_LAUNCHER => launcher::open(a),
+            WM_LAUNCHER_RESULTS => launcher::poll(a),
             WM_CONTEXT_READY => a.poll_context(),
-            WM_SETTINGS => settings::open(a),
+            WM_SETTINGS => {
+                if a.launcher.is_some() {
+                    launcher::close(a, false);
+                }
+                settings::open(a);
+            }
             WM_NETWORK => {
                 if a.network.event() {
                     SetTimer(hwnd, 4, 350, None);
@@ -1903,6 +1982,13 @@ unsafe fn run() -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         return Ok(());
     }
+    if args.iter().any(|s| s == "--launcher-test") {
+        let root = Store::new().root;
+        let results = launcher::integration_check(&root)?;
+        std::fs::write(root.join("launcher-test-results.txt"), results.join("\n"))
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
     if args.iter().any(|s| s == "--context-test") {
         let root = Store::new().root;
         let results = context::integration_check(&root)?;
@@ -1947,10 +2033,11 @@ unsafe fn run() -> Result<(), String> {
         "Luma.SingleInstance".into()
     };
     let settings_requested = args.iter().any(|s| s == "--settings");
+    let launcher_requested = args.iter().any(|s| s == "--launcher");
     let instance_property = wide(format!("Luma.Instance.{mutex_name}"));
     let mutex = CreateMutexW(null(), 0, wide(&mutex_name).as_ptr());
     if GetLastError() == ERROR_ALREADY_EXISTS {
-        if settings_requested {
+        if settings_requested || launcher_requested {
             for _ in 0..40 {
                 let mut existing = null_mut();
                 loop {
@@ -1967,7 +2054,16 @@ unsafe fn run() -> Result<(), String> {
                         let mut pid = 0;
                         GetWindowThreadProcessId(existing, &mut pid);
                         AllowSetForegroundWindow(pid);
-                        PostMessageW(existing, WM_SETTINGS, 0, 0);
+                        PostMessageW(
+                            existing,
+                            if launcher_requested {
+                                WM_LAUNCHER
+                            } else {
+                                WM_SETTINGS
+                            },
+                            0,
+                            0,
+                        );
                         if !mutex.is_null() {
                             CloseHandle(mutex);
                         }
@@ -2036,6 +2132,9 @@ unsafe fn run() -> Result<(), String> {
     if !app.synthetic_input || std::env::var_os("LUMA_TEST_CLIPBOARD").is_some() {
         windows_sys::Win32::System::DataExchange::AddClipboardFormatListener(hwnd);
     }
+    if !app.synthetic_input {
+        launcher::register(&mut app);
+    }
     app.tray(true);
     DragAcceptFiles(hwnd, 1);
     let frame_handle = app.frame_clock.handle;
@@ -2054,7 +2153,9 @@ unsafe fn run() -> Result<(), String> {
     NotifyIpInterfaceChange(0, Some(network_changed), hwnd, 0, &mut network_notification);
     ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     SetTimer(hwnd, 1, 1000, None);
-    if settings_requested {
+    if launcher_requested {
+        PostMessageW(hwnd, WM_LAUNCHER, 0, 0);
+    } else if settings_requested {
         PostMessageW(hwnd, WM_SETTINGS, 0, 0);
     }
     let mut msg: MSG = std::mem::zeroed();

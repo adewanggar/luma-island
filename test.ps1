@@ -24,7 +24,9 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Browser foreground behavior failed' }
     & python (Join-Path $PSScriptRoot 'analysis\native_settings_probe.py') $app (Join-Path $root 'settings')
     if ($LASTEXITCODE -ne 0) { throw 'Settings integration failed' }
-    foreach ($mode in @('clipboard','capture','context')) {
+    & python (Join-Path $PSScriptRoot 'analysis\native_launcher_probe.py') $app (Join-Path $root 'launcher-native')
+    if ($LASTEXITCODE -ne 0) { throw 'Launcher controls failed' }
+    foreach ($mode in @('clipboard','capture','context','launcher')) {
         $env:LUMA_DATA = Join-Path $root ($mode + '-integration')
         $integration = Start-Process -FilePath $app -ArgumentList ('--' + $mode + '-test') -PassThru -WindowStyle Hidden
         if (-not $integration.WaitForExit(35000) -or $integration.ExitCode -ne 0) { throw "$mode integration failed: $root" }

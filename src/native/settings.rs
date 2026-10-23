@@ -154,7 +154,10 @@ pub unsafe fn open(a: &mut App) {
         a,
         hwnd,
         "STATIC",
-        "Make Luma feel at home on your desktop.",
+        &format!(
+            "Launcher: {} · also available from the tray",
+            a.launcher_shortcut
+        ),
         0,
         25,
         62,

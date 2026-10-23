@@ -1,4 +1,4 @@
-# Luma 1.4.1
+# Luma 1.5.0
 
 Desktop notch untuk Windows, dibangun ulang memakai **Rust dan API Windows native** berdasarkan analisis MCP REA + Ghidra terhadap aplikasi referensi. Nama, ikon, dan ilustrasi kini memakai identitas **Luma**. Source utama ada di `src/native`; runtime aplikasi tidak memakai WPF, .NET, Electron, atau WebView.
 
@@ -29,6 +29,18 @@ Tampilan 1.2.0 memakai satu permukaan hitam tanpa kartu besar: informasi musik s
 - Sampul media didekode ke cache maksimum 256 px; byte sampul berbagi kepemilikan tanpa salinan setiap pembaruan.
 
 Angka pengukuran build final, metode, interval frame, dan perbandingan dengan binary asli tersedia di [laporan native](analysis/LUMA_NATIVE.md). Pengukuran frame adalah waktu pengiriman render ke Windows, bukan jaminan setiap frame tampil di monitor dalam semua kondisi.
+
+## Quick Launcher & Command Palette
+
+Tekan **Alt + Space** untuk membuka pencarian langsung di notch. Bila kombinasi itu sudah dipakai aplikasi lain, Luma mencoba **Ctrl + Alt + Space**; pintasan aktif ditampilkan di Luma Settings dan menu tray **Quick launcher**. Perintah portable `Luma.exe --launcher` membuka palette pada instance yang sudah berjalan.
+
+- Cari aplikasi dari Start Menu dan katalog aplikasi Windows, termasuk aplikasi Store yang tersedia melalui AppsFolder.
+- Cari nama file di Desktop, Documents dan Downloads; awali dengan `/` untuk hasil file saja. Pencarian nama dilakukan di worker, hingga lima tingkat subfolder, dengan batas waktu/jumlah item agar UI tetap responsif. Hasil parsial diberi label. File tersembunyi, reparse points dan folder pengembangan besar tertentu dilewati.
+- Ketik alamat `https://…` atau domain seperti `example.com`, lalu Enter untuk membukanya. Bintang **☆ / ★** atau **Ctrl+D** menyimpan/menghapus favorit. Maksimal 24 favorit aplikasi, file, website atau perintah, tersimpan lokal dalam `launcher.json`.
+- Awali dengan `>` untuk perintah Luma: Settings, Clipboard history, tambah tugas, screenshot area/layar, start/pause fokus, buka Downloads, dan stop rekaman.
+- **↑/↓** memilih, **Enter** membuka, **Esc** menutup. Ctrl+A/C/X/V dan Unicode didukung. Palette tetap terbuka ketika kursor keluar saat mengetik; pindah ke aplikasi lain menutupnya. Rekaman yang sedang berjalan tetap memiliki indikator.
+
+Katalog aplikasi baru dibuat saat launcher pertama kali dibuka dan di-cache; pencarian file tidak membaca isi dokumen atau mengirim kueri ke internet.
 
 ## Aktivitas otomatis
 

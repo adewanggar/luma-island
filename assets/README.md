@@ -19,3 +19,9 @@ Icon:
 Music artwork:
 
 > Use case: stylized-concept. Asset type: square in-app music placeholder artwork for the Luma Windows desktop companion, shown in a small 62-pixel album tile when no album artwork is available. Create one polished abstract artwork. Subject: three broad flowing satin-glass ribbons that curve like a calm sound wave, with one small warm pearl of light nestled between them. Midnight-indigo background, luminous mint-teal, soft lavender highlights, a tiny warm cream accent. Bold simple sculptural silhouette readable as a tiny thumbnail. Subtle soft light and depth, uncluttered, refined calm mood. Full bleed square artwork, straight-on, no outer border, no text, no typography, no logos or letters, no watermark, no player controls, no mockup, no equalizer bars.
+
+## Installer artwork
+
+- `luma-setup-original.png`: original illustration generated with the imagegen skill, built-in tool mode.
+- `luma-setup-sidebar.png`: 656×1256 packaging derivative for the welcome/completion sidebar.
+- [Final prompt and generation details](luma-setup-prompt.md).

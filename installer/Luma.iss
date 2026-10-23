@@ -17,9 +17,24 @@ SetupIconFile=..\assets\luma.ico
 UninstallDisplayIcon={app}\Luma.exe
 Compression=lzma2
 SolidCompression=yes
-WizardStyle=modern
+WizardStyle=modern dark windows11 includetitlebar
+WizardImageFile=..\assets\luma-setup-sidebar.png
+WizardSmallImageFile=..\assets\luma-icon.png
+WizardImageStretch=yes
+DisableWelcomePage=no
+WizardResizable=no
 CloseApplications=yes
 AppMutex=Luma.SingleInstance
+
+[Messages]
+WelcomeLabel1=Meet Luma.
+WelcomeLabel2=A small companion at the top of your screen.%n%nControl your music, keep track of tasks, and stay focused without leaving your desktop.%n%nClipboard history, screen capture, and quiet reminders are always close by.%n%nLet's get you set up.
+FinishedHeadingLabel=Luma is ready.
+FinishedLabel=Your desktop companion is installed.%n%nMove your pointer to the notch at the top of the screen to open Luma. Right-click its tray icon for settings.
+SelectDirLabel3=Choose where Luma will live.
+SelectTasksLabel2=Make Luma part of your routine.
+ReadyLabel1=Ready when you are.
+ReadyLabel2a=Review your choices, then select Install to set up Luma.
 
 [Tasks]
 Name: "startup"; Description: "Start Luma when Windows starts"; Flags: unchecked
@@ -41,6 +56,40 @@ Filename: "{app}\Luma.exe"; Description: "Launch Luma"; Flags: nowait postinstal
 
 [Code]
 var RemoveData: Boolean;
+
+procedure AddBrand(ParentPage: TWinControl; Image: TBitmapImage);
+var Brand, Detail: TNewStaticText;
+begin
+  Brand := TNewStaticText.Create(WizardForm);
+  Brand.Parent := ParentPage;
+  Brand.Left := Image.Left + ScaleX(20);
+  Brand.Top := Image.Top + ScaleY(24);
+  Brand.Width := Image.Width - ScaleX(36);
+  Brand.Height := ScaleY(42);
+  Brand.Caption := 'Luma';
+  Brand.Font.Name := 'Segoe UI';
+  Brand.Font.Size := 28;
+  Brand.Font.Style := [fsBold];
+  Detail := TNewStaticText.Create(WizardForm);
+  Detail.Parent := ParentPage;
+  Detail.Left := Brand.Left + ScaleX(2);
+  Detail.Top := Brand.Top + ScaleY(43);
+  Detail.Width := Brand.Width;
+  Detail.Height := ScaleY(36);
+  Detail.Caption := 'Desktop companion';
+  Detail.Font.Size := 10;
+end;
+
+procedure InitializeWizard();
+begin
+  AddBrand(WizardForm.WelcomePage, WizardForm.WizardBitmapImage);
+  AddBrand(WizardForm.FinishedPage, WizardForm.WizardBitmapImage2);
+  WizardForm.WelcomeLabel1.Font.Size := 23;
+  WizardForm.WelcomeLabel1.Font.Style := [fsBold];
+  WizardForm.FinishedHeadingLabel.Font.Size := 23;
+  WizardForm.FinishedHeadingLabel.Font.Style := [fsBold];
+end;
+
 function InitializeUninstall(): Boolean;
 begin
   RemoveData := MsgBox('Also remove your Luma tasks, water log, shelf and settings?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;

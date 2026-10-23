@@ -150,3 +150,9 @@ Validation: 36 unit tests, 26 UI checks (including notification entry/interrupti
 Replaced the previous static idle eye decoration with an occasional centered pair of oval eyes that replaces the closed clock/header through a fade. First appearance follows 20 seconds of eligible closed state; each seven-second cycle looks right, left, centers, blinks and double-blinks. Subsequent gaps vary from 22–36 seconds. Hover and notifications interrupt immediately. Disabled for browser/manual compact mode, fullscreen, capture/recording and dialogs. Existing Luma Mascot preference controls the feature. Scheduling uses the existing one-second tick; the frame clock runs only during the eye cycle and stops afterward.
 
 Validation: 38 unit tests, 27 UI checks, 16 native controls, 7 browser, 4 capture and 4 SMTC checks passed. Clipboard integration safely skipped to preserve existing contents. Eye look/blink screenshots visually inspected. Artifacts: analysis/luma-verification-1398750608cf4456a177a4baa9ad92c1.
+
+## Installer visual refresh (application 1.3.5)
+
+Added a generated portrait mascot illustration, custom Luma branding on welcome/completion sidebars, a dark Windows 11 wizard style, app icon in the step header, and concise welcome/completion instructions. Kept the application version at 1.3.5 because this changes only installer presentation. Illustration prompt and original are preserved under assets/luma-setup-*; generated with the imagegen skill in built-in mode.
+
+Validation: Inno Setup 6.7 compiled successfully, archive integrity passed, and the extracted app SHA256 matched dist/Luma/Luma.exe. Welcome page rendered and inspected using PrintWindow; preview at analysis/setup-preview/welcome-window.png. Preview was cancelled without installing. Application regression suite was not repeated for this installer-only change.

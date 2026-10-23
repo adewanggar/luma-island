@@ -45,6 +45,92 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
     let clip = r.save();
     r.clip(left, 0.0, w, h);
     r.ox = left;
+    if let Some(p) = a.peek.as_ref().filter(|p| p.kind != PeekKind::Normal) {
+        let kind = p.kind;
+        let title = p.title.clone();
+        let subtitle = p.subtitle.clone();
+        let visibility = a
+            .open_anim
+            .map(|m| {
+                let t =
+                    (m.start.elapsed().as_secs_f32() / m.duration.as_secs_f32()).clamp(0.0, 1.0);
+                if m.closing {
+                    1.0 - easing((t * 1.5).min(1.0))
+                } else {
+                    easing(((t - 0.15) / 0.65).clamp(0.0, 1.0))
+                }
+            })
+            .unwrap_or(1.0);
+        let tint =
+            |color: u32| ((visibility * (color >> 24) as f32) as u32) << 24 | (color & 0xffffff);
+        r.ox = left + (w - 360.0) / 2.0;
+        r.oy = -5.0 * (1.0 - visibility);
+        if kind == PeekKind::Clipboard && title == "Image copied" && visibility > 0.7 {
+            r.image("context-clipboard", 16.0, 11.0, 38.0, 38.0, 8.0);
+        } else {
+            r.ring(35.0, 30.0, 20.0, 1.0, tint(MINT), 1.5, false);
+            r.centered_text(
+                match kind {
+                    PeekKind::Clipboard => "↳",
+                    PeekKind::Microphone => "MIC",
+                    _ => "↓",
+                },
+                35.0,
+                19.0,
+                38.0,
+                if kind == PeekKind::Microphone {
+                    9.0
+                } else {
+                    20.0
+                },
+                true,
+                tint(MINT),
+            );
+        }
+        let width = if kind == PeekKind::Microphone {
+            183.0
+        } else {
+            270.0
+        };
+        r.text(&title, 65.0, 10.0, width, 14.0, true, tint(WHITE));
+        r.text(&subtitle, 65.0, 31.0, width, 11.0, false, tint(DIM));
+        if kind == PeekKind::Download {
+            r.round_rect(65.0, 52.0, 270.0, 2.0, 1.0, tint(0xff26332f), None);
+            let paused = a.context.download.as_ref().is_some_and(|d| d.stalled);
+            let phase = if paused {
+                0.5
+            } else {
+                (a.context_started.elapsed().as_secs_f32() * 0.55).fract()
+            };
+            r.round_rect(65.0 + phase * 210.0, 52.0, 60.0, 2.0, 1.0, tint(MINT), None);
+        }
+        if visibility > 0.9 {
+            a.hits.push(Hit {
+                x: r.ox,
+                y: 0.0,
+                w: 360.0,
+                h: 60.0,
+                action: Action::ContextOpen,
+            });
+            if kind == PeekKind::Microphone {
+                let muted = a.context.microphone.as_ref().is_some_and(|mic| mic.muted);
+                button(
+                    a,
+                    r,
+                    if muted { "Unmute" } else { "Mute" },
+                    260.0,
+                    15.0,
+                    82.0,
+                    30.0,
+                    if muted { 0xff613337 } else { 0xff183e34 },
+                    Action::ContextMute,
+                );
+            }
+        }
+        r.oy = 0.0;
+        r.restore(clip);
+        return;
+    }
     if let Some(p) = &a.peek {
         let visibility = a
             .open_anim

@@ -50,6 +50,8 @@ pub struct History {
     pub scroll: usize,
     pub status: String,
     pub preview_ids: [String; 3],
+    pub new_preview: Option<Entry>,
+    owner: isize,
     root: PathBuf,
     tx: Sender<Command>,
     rx: Receiver<Event>,
@@ -273,6 +275,8 @@ impl History {
             scroll: 0,
             status: String::new(),
             preview_ids: Default::default(),
+            new_preview: None,
+            owner: hwnd,
             root,
             tx,
             rx,
@@ -284,6 +288,9 @@ impl History {
     pub fn changed(&self) {
         if self.index.enabled {
             unsafe {
+                if GetClipboardOwner() == self.owner as HWND {
+                    return;
+                }
                 let _ = self.tx.send(Command::Read(GetClipboardSequenceNumber()));
             }
         }
@@ -295,6 +302,7 @@ impl History {
             match event {
                 Event::Read(entry) => {
                     if self.index.enabled {
+                        self.new_preview = Some(entry.clone());
                         self.index.insert(entry);
                         self.status.clear();
                         self.save();

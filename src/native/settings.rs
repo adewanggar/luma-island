@@ -34,6 +34,7 @@ unsafe fn control(
     font: HFONT,
 ) -> HWND {
     let s = a.scale;
+    let y = if y >= 244 { y + 32 } else { y };
     let child = CreateWindowExW(
         0,
         wide(class).as_ptr(),
@@ -96,7 +97,7 @@ pub unsafe fn open(a: &mut App) {
         left: 0,
         top: 0,
         right: (560.0 * s) as i32,
-        bottom: (574.0 * s) as i32,
+        bottom: (606.0 * s) as i32,
     };
     AdjustWindowRectEx(
         &mut rect,
@@ -245,6 +246,15 @@ pub unsafe fn open(a: &mut App) {
         0,
         f,
     );
+    check(
+        a,
+        hwnd,
+        "Context-aware clipboard, microphone, downloads and games",
+        312,
+        229,
+        a.state.context_aware,
+        f,
+    );
     let combo = control(
         a,
         hwnd,
@@ -379,6 +389,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                     return;
                 }
                 let mut state = a.state.clone();
+                state.context_aware = checked(hwnd, 312);
                 state.mascot = checked(hwnd, 302);
                 state.minimal = checked(hwnd, 303);
                 state.network_notifications = checked(hwnd, 304);
@@ -397,6 +408,12 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 }
                 let old = a.compact();
                 a.state = state;
+                if let Some(worker) = &a.context_worker {
+                    let _ = worker
+                        .tx
+                        .send(context::Command::Enable(a.state.context_aware));
+                }
+                a.game_active = a.state.context_aware && a.game_foreground;
                 let index = SendMessageW(GetDlgItem(hwnd, 308), CB_GETCURSEL, 0, 0) as usize;
                 let saved = a.clipboard.configure(
                     checked(hwnd, 307),

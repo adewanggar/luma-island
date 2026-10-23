@@ -2,6 +2,7 @@
 #![allow(non_snake_case)]
 mod capture;
 mod clipboard;
+mod context;
 mod devices;
 mod diagnostics;
 mod dialogs;
@@ -50,6 +51,7 @@ pub const WM_CAPTURE_SELECTION: u32 = WM_APP + 7;
 pub const WM_FOREGROUND_CHANGED: u32 = WM_APP + 8;
 pub const PAGE_COUNT: usize = 7;
 pub const WM_SETTINGS: u32 = WM_APP + 9;
+pub const WM_CONTEXT_READY: u32 = WM_APP + 10;
 const BRIGHTNESS_GUID: windows_sys::core::GUID =
     windows_sys::core::GUID::from_u128(0x8ffee2c6_2d01_46be_adb9_398addc5b4ff);
 #[link(name = "iphlpapi")]
@@ -129,6 +131,8 @@ pub enum Action {
     CaptureOpenVideo,
     CaptureFolder(capture::Task),
     Snooze,
+    ContextOpen,
+    ContextMute,
     Menu,
 }
 #[derive(Clone, Copy)]
@@ -149,7 +153,15 @@ pub struct Transition {
     pub start: Instant,
     pub direction: f32,
 }
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum PeekKind {
+    Normal,
+    Clipboard,
+    Microphone,
+    Download,
+}
 pub struct Peek {
+    pub kind: PeekKind,
     pub title: String,
     pub subtitle: String,
     pub color: u32,
@@ -197,6 +209,12 @@ pub struct App {
     pub devices: devices::Monitor,
     pub eyes: eyes::Eyes,
     pub browser_active: bool,
+    pub game_foreground: bool,
+    pub game_active: bool,
+    pub context_worker: Option<context::Worker>,
+    pub context: context::Snapshot,
+    pub context_status: String,
+    pub context_started: Instant,
     pub foreground_enabled: bool,
     pub last_foreground: HWND,
     pub last_foreground_pid: u32,
@@ -266,6 +284,12 @@ impl App {
             devices: devices::Monitor::default(),
             eyes: eyes::Eyes::default(),
             browser_active: false,
+            game_foreground: false,
+            game_active: false,
+            context_worker: None,
+            context: context::Snapshot::default(),
+            context_status: String::new(),
+            context_started: Instant::now(),
             foreground_enabled: !preview
                 && std::env::var("LUMA_TEST_FOREGROUND")
                     .map(|v| v == "1")
@@ -292,7 +316,7 @@ impl App {
     pub fn compact(&self) -> bool {
         foreground::compact(
             self.state.minimal,
-            self.browser_active,
+            self.browser_active || self.game_active,
             self.capture.recording(),
         )
     }
@@ -313,7 +337,7 @@ impl App {
             return;
         }
         if self.expanded && !self.open_anim.is_some_and(|m| m.closing) {
-            if self.browser_active && !self.hover {
+            if (self.browser_active || self.game_active) && !self.hover {
                 self.collapse();
             }
             return;
@@ -350,6 +374,16 @@ impl App {
         self.last_foreground_pid = pid;
         let previous = self.compact();
         self.browser_active = foreground::browser_pid(pid);
+        let path = foreground::process_image(pid).unwrap_or_default();
+        let mut class = [0u16; 128];
+        let n = GetClassNameW(hwnd, class.as_mut_ptr(), 128);
+        let class = String::from_utf16_lossy(&class[..n.max(0) as usize]);
+        self.game_foreground = foreground::game_process(&path)
+            || matches!(class.as_str(), "UnityWndClass" | "UnrealWindow");
+        self.game_active = self.state.context_aware && self.game_foreground;
+        if self.game_active && self.peek.is_some() {
+            self.peek = None;
+        }
         self.frame_clock.record(
             Duration::ZERO,
             (self.window_width, self.window_height),
@@ -361,7 +395,11 @@ impl App {
         );
         self.compact_changed(previous);
         // Browsers retain the hover target even when their client area fills the screen.
-        if self.browser_active && self.fullscreen && !self.capture.selecting && !self.capture.busy {
+        if (self.browser_active || self.game_active)
+            && self.fullscreen
+            && !self.capture.selecting
+            && !self.capture.busy
+        {
             self.fullscreen = false;
             ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
         }
@@ -503,6 +541,7 @@ impl App {
     ) {
         // Keep synthetic control runs independent of system volume/language/power overlays.
         if self.synthetic_input
+            || self.game_active
             || self.capture.busy
             || self.capture.selecting
             || self.capture.recording()
@@ -522,6 +561,7 @@ impl App {
             .unwrap_or((self.window_width, self.window_height));
         self.eyes.update(false, Instant::now());
         self.peek = Some(Peek {
+            kind: PeekKind::Normal,
             title: title.into(),
             subtitle: subtitle.into(),
             color,
@@ -569,6 +609,25 @@ impl App {
     }
     pub unsafe fn action(&mut self, action: Action, x: f32) {
         match action {
+            Action::ContextOpen => {
+                let kind = self.peek.as_ref().map(|p| p.kind);
+                if kind == Some(PeekKind::Clipboard) {
+                    self.page = 5;
+                    self.open();
+                } else {
+                    self.open();
+                }
+            }
+            Action::ContextMute => {
+                if let (Some(mic), Some(worker)) = (&self.context.microphone, &self.context_worker)
+                {
+                    let _ = worker
+                        .tx
+                        .send(context::Command::Mute(mic.id.clone(), !mic.muted));
+                    self.context_status = "Updating device microphone…".into();
+                    self.draw();
+                }
+            }
             Action::Page(delta) => self.step_page(delta),
             Action::Dot(target) => {
                 let forward = (target + PAGE_COUNT - self.page) % PAGE_COUNT;
@@ -835,6 +894,173 @@ impl App {
         self.save();
         self.draw();
     }
+    pub unsafe fn poll_clipboard(&mut self) -> bool {
+        let changed = self.clipboard.poll();
+        if let Some(entry) = self.clipboard.new_preview.take() {
+            if self.state.context_aware
+                && !self.expanded
+                && self.dialog.is_null()
+                && !self.game_active
+                && !self.capture.recording()
+                && !self.capture.selecting
+                && !self.capture.busy
+            {
+                let title = if entry.kind == "image" {
+                    "Image copied"
+                } else if entry.kind == "link" {
+                    "Link copied"
+                } else {
+                    "Text copied"
+                };
+                let text = if entry.kind == "image" {
+                    format!("{} × {} · Open history", entry.width, entry.height)
+                } else {
+                    entry
+                        .text
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                        .chars()
+                        .take(120)
+                        .collect()
+                };
+                self.show_peek(title, text, MINT, false);
+                if let Some(p) = self.peek.as_mut().filter(|p| p.title == title) {
+                    p.kind = PeekKind::Clipboard;
+                    p.until = Instant::now() + Duration::from_secs(4);
+                }
+                if let Some(r) = &mut self.renderer {
+                    r.remove_image("context-clipboard");
+                }
+                if entry.kind == "image" {
+                    if let Some(data) = self.clipboard.image(&entry.id) {
+                        if let Some(r) = &mut self.renderer {
+                            r.load_image("context-clipboard", &data);
+                        }
+                    }
+                }
+                self.draw();
+            }
+        }
+        changed
+    }
+    pub unsafe fn context_card(&mut self, kind: PeekKind, title: &str, subtitle: String) {
+        if self.peek.as_ref().is_some_and(|p| p.kind == kind)
+            && !self.open_anim.is_some_and(|m| m.closing)
+        {
+            let p = self.peek.as_mut().unwrap();
+            p.title = title.into();
+            p.subtitle = subtitle;
+            p.until = Instant::now() + Duration::from_secs(3);
+        } else {
+            self.show_peek(title, subtitle, MINT, false);
+            if let Some(p) = self.peek.as_mut().filter(|p| p.title == title) {
+                p.kind = kind;
+                p.until = Instant::now() + Duration::from_secs(3);
+            }
+        }
+        if kind == PeekKind::Download && !self.context.download.as_ref().is_some_and(|d| d.stalled)
+        {
+            self.animate();
+        }
+        self.draw();
+    }
+    pub unsafe fn reconcile_context(&mut self) {
+        if !self.state.context_aware
+            || self.game_active
+            || self.capture.recording()
+            || self.capture.busy
+            || self.capture.selecting
+            || !self.dialog.is_null()
+        {
+            if self
+                .peek
+                .as_ref()
+                .is_some_and(|p| p.kind != PeekKind::Normal)
+            {
+                self.dismiss_peek();
+            }
+            return;
+        }
+        if self.expanded
+            || self
+                .peek
+                .as_ref()
+                .is_some_and(|p| matches!(p.kind, PeekKind::Normal | PeekKind::Clipboard))
+        {
+            return;
+        }
+        if let Some(mic) = self.context.microphone.clone() {
+            let subtitle = if self.context_status.is_empty() {
+                format!(
+                    "{} · device mic {}",
+                    mic.app,
+                    if mic.muted { "muted" } else { "on" }
+                )
+            } else {
+                self.context_status.clone()
+            };
+            self.context_card(
+                PeekKind::Microphone,
+                if context::meeting_app(&mic.app) {
+                    "Meeting microphone"
+                } else {
+                    "Microphone in use"
+                },
+                subtitle,
+            );
+        } else if let Some(download) = self.context.download.clone() {
+            self.context_card(
+                PeekKind::Download,
+                if download.stalled {
+                    "Download waiting"
+                } else {
+                    "Downloading"
+                },
+                format!(
+                    "{} · {}{}",
+                    download.name,
+                    context::bytes(download.bytes),
+                    if download.count > 1 {
+                        format!(" · {} files", download.count)
+                    } else {
+                        String::new()
+                    }
+                ),
+            );
+        } else if self
+            .peek
+            .as_ref()
+            .is_some_and(|p| matches!(p.kind, PeekKind::Microphone | PeekKind::Download))
+        {
+            self.dismiss_peek();
+        }
+    }
+    pub unsafe fn poll_context(&mut self) {
+        let mut latest = None;
+        if let Some(worker) = &self.context_worker {
+            while let Ok(snapshot) = worker.rx.try_recv() {
+                latest = Some(snapshot);
+            }
+        }
+        if let Some(snapshot) = latest {
+            self.context_status = snapshot.error.clone();
+            let finished = snapshot.finished.clone();
+            self.context = snapshot;
+            if let Some(name) = finished {
+                if !self.expanded
+                    && self.context.microphone.is_none()
+                    && self
+                        .peek
+                        .as_ref()
+                        .is_none_or(|p| p.kind == PeekKind::Download)
+                {
+                    self.show_peek("Download complete", name, MINT, false);
+                }
+            }
+            self.reconcile_context();
+        }
+    }
     fn eyes_eligible(&self) -> bool {
         self.state.mascot
             && !self.expanded
@@ -857,7 +1083,20 @@ impl App {
             self.animate();
             redraw = true;
         }
-        redraw |= self.clipboard.poll() && self.page == 5 && self.expanded;
+        redraw |= self.poll_clipboard() && self.page == 5 && self.expanded;
+        let previous = self.compact();
+        let mut notification_state = 0;
+        let d3d = !self.synthetic_input
+            && SHQueryUserNotificationState(&mut notification_state) >= 0
+            && notification_state == QUNS_RUNNING_D3D_FULL_SCREEN;
+        self.game_active = self.state.context_aware && (self.game_foreground || d3d);
+        if previous != self.compact() {
+            if self.game_active && self.peek.is_some() {
+                self.peek = None;
+            }
+            self.compact_changed(previous);
+        }
+        self.reconcile_context();
         if self.capture.recording() {
             redraw = true;
         }
@@ -956,8 +1195,10 @@ impl App {
             self.show_peek("Volume", format!("{}%", volume.unwrap_or(0)), WHITE, false);
         }
         self.last_volume = volume;
-        let fullscreen =
-            !self.browser_active && !self.capture.recording() && is_fullscreen(self.hwnd);
+        let fullscreen = !self.browser_active
+            && !self.game_active
+            && !self.capture.recording()
+            && is_fullscreen(self.hwnd);
         if fullscreen != self.fullscreen && !self.capture.busy && !self.capture.selecting {
             self.fullscreen = fullscreen;
             ShowWindow(
@@ -988,6 +1229,12 @@ impl App {
             self.collapse();
         }
         let mut active = self.eyes.update(self.eyes_eligible(), Instant::now());
+        active |= self
+            .peek
+            .as_ref()
+            .is_some_and(|p| p.kind == PeekKind::Download)
+            && self.context.download.as_ref().is_some_and(|d| !d.stalled)
+            && !self.open_anim.is_some_and(|m| m.closing);
         self.hover_buttons
             .retain(|(_, _, to, start)| *to > 0.0 || start.elapsed() < Duration::from_millis(140));
         active |= self
@@ -1087,7 +1334,7 @@ impl App {
                 self.draw();
             }
             103 => {
-                MessageBoxW(self.hwnd,wide("Luma 1.3.6\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
+                MessageBoxW(self.hwnd,wide("Luma 1.4.0\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
             }
             104 => {
                 PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
@@ -1244,6 +1491,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
             | WM_DROP_LIST
             | WM_NETWORK
             | WM_SETTINGS
+            | WM_CONTEXT_READY
             | WM_DEVICECHANGE
             | WM_POWERBROADCAST
             | WM_CLIPBOARD_READY
@@ -1320,7 +1568,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                         TrackMouseEvent(&mut track);
                     }
                     a.hover = true;
-                    a.open();
+                    if !a.peek.as_ref().is_some_and(|p| p.kind != PeekKind::Normal) {
+                        a.open();
+                    }
                 }
                 if let Some((sx, sy, action)) = a.mouse_down {
                     if GetKeyState(VK_LBUTTON as i32) < 0 {
@@ -1486,7 +1736,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
             WM_CLIPBOARDUPDATE => a.clipboard.changed(),
             WM_FOREGROUND_CHANGED => a.refresh_foreground(GetForegroundWindow()),
             WM_CLIPBOARD_READY => {
-                if a.clipboard.poll() && a.page == 5 && a.expanded {
+                if a.poll_clipboard() && a.page == 5 && a.expanded {
                     a.draw();
                 }
             }
@@ -1556,6 +1806,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                     SetTimer(hwnd, 5, 900, None);
                 }
             }
+            WM_CONTEXT_READY => a.poll_context(),
             WM_SETTINGS => settings::open(a),
             WM_NETWORK => {
                 if a.network.event() {
@@ -1605,6 +1856,13 @@ unsafe fn run() -> Result<(), String> {
         let root = Store::new().root;
         let results = clipboard::integration_check(&root)?;
         std::fs::write(root.join("clipboard-test-results.txt"), results.join("\n"))
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    if args.iter().any(|s| s == "--context-test") {
+        let root = Store::new().root;
+        let results = context::integration_check(&root)?;
+        std::fs::write(root.join("context-test-results.txt"), results.join("\n"))
             .map_err(|e| e.to_string())?;
         return Ok(());
     }
@@ -1721,6 +1979,14 @@ unsafe fn run() -> Result<(), String> {
         DestroyWindow(hwnd);
         CloseHandle(mutex);
         return Ok(());
+    }
+    if !app.synthetic_input || std::env::var_os("LUMA_TEST_CONTEXT").is_some() {
+        app.context_worker = Some(context::Worker::start(
+            hwnd as isize,
+            app.state.context_aware,
+            context::downloads_folder(),
+            !app.synthetic_input,
+        ));
     }
     app.worker = Some(MediaWorker::start(hwnd as isize));
     if !app.synthetic_input || std::env::var_os("LUMA_TEST_CLIPBOARD").is_some() {

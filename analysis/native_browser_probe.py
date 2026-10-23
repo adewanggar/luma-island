@@ -83,6 +83,12 @@ try:
     send(hwnd,0x200,0,320|(2<<16));wait(lambda:hit(80));time.sleep(.4);send(hwnd,0x2A3);wait(line)
     results.append('PASS fullscreen browser keeps the line visible and hoverable')
     focus(other);wait(normal)
+    game=fixture('cs2.exe',True);focus(game);wait(line)
+    assert u.IsWindowVisible(hwnd)
+    send(hwnd,0x200,0,320|(2<<16));wait(lambda:hit(80));time.sleep(.4);send(hwnd,0x2A3);wait(line)
+    results.append('PASS fullscreen game process enters minimal mode and remains hoverable')
+    focus(other);wait(normal)
+    results.append('PASS leaving the game restores the normal notch')
     send(hwnd,0x10);p.wait(8)
     state=json.loads((root/'profile/state.json').read_text(encoding='utf-8'));assert state['Minimal'] is False
     results.append('PASS automatic browser compaction leaves saved manual preference unchanged')

@@ -66,10 +66,10 @@ pub fn browser_process(name: &str) -> bool {
     .iter()
     .any(|browser| name.eq_ignore_ascii_case(browser))
 }
-pub unsafe fn browser_pid(pid: u32) -> bool {
+pub unsafe fn process_image(pid: u32) -> Option<String> {
     let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
     if process.is_null() {
-        return false;
+        return None;
     }
     let mut path = vec![0u16; 32768];
     let mut len = path.len() as u32;
@@ -77,10 +77,42 @@ pub unsafe fn browser_pid(pid: u32) -> bool {
         QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, path.as_mut_ptr(), &mut len);
     CloseHandle(process);
     if result == 0 {
+        return None;
+    }
+    Some(String::from_utf16_lossy(&path[..len as usize]))
+}
+pub unsafe fn browser_pid(pid: u32) -> bool {
+    process_image(pid).is_some_and(|p| browser_process(p.rsplit(['\\', '/']).next().unwrap_or("")))
+}
+pub fn game_process(path: &str) -> bool {
+    let path = path.to_ascii_lowercase();
+    let name = path.rsplit(['\\', '/']).next().unwrap_or("");
+    if [
+        "steam.exe",
+        "steamwebhelper.exe",
+        "epicgameslauncher.exe",
+        "riotclientservices.exe",
+    ]
+    .contains(&name)
+    {
         return false;
     }
-    let path = String::from_utf16_lossy(&path[..len as usize]);
-    browser_process(path.rsplit(['\\', '/']).next().unwrap_or(""))
+    path.contains("\\steamapps\\common\\")
+        || [
+            "valorant-win64-shipping.exe",
+            "cs2.exe",
+            "dota2.exe",
+            "gta5.exe",
+            "gta5_enhanced.exe",
+            "minecraft.windows.exe",
+            "robloxplayerbeta.exe",
+            "fortniteclient-win64-shipping.exe",
+            "league of legends.exe",
+            "overwatch.exe",
+            "r5apex.exe",
+            "eldenring.exe",
+        ]
+        .contains(&name)
 }
 pub fn compact(manual: bool, browser: bool, recording: bool) -> bool {
     (manual || browser) && !recording
@@ -179,6 +211,17 @@ mod tests {
         ] {
             assert!(!browser_process(name));
         }
+    }
+    #[test]
+    fn game_classification_excludes_launchers() {
+        assert!(game_process(
+            "C:\\Games\\Steam\\steamapps\\common\\Example\\game.exe"
+        ));
+        assert!(game_process("C:\\Games\\CS2.exe"));
+        assert!(game_process("VALORANT-Win64-Shipping.exe"));
+        assert!(!game_process("steam.exe"));
+        assert!(!game_process("chrome.exe"));
+        assert!(!game_process("Codex.exe"));
     }
     #[test]
     fn browser_context_preserves_manual_preference_and_recording_indicator() {

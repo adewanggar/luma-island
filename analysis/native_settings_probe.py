@@ -60,11 +60,11 @@ try:
  capture(h,root/'settings.png')
  results.append('PASS cold --settings launch opens the native Settings window')
  initial_startup=check(h,301)
- for id in [302,304,305,306,307]:set_check(h,id,0)
+ for id in [302,304,305,306,307,312]:set_check(h,id,0)
  set_check(h,303,1);u.SendMessageW(u.GetDlgItem(h,308),0x14e,3,0)
  u.SendMessageW(h,0x111,311,0)
  state=json.loads((root/'state.json').read_text(encoding='utf-8'))
- assert not state['Mascot'] and state['Minimal'] and not state['NetworkNotifications'] and not state['DeviceNotifications'] and not state['WaterReminders']
+ assert not state['ContextAware'] and not state['Mascot'] and state['Minimal'] and not state['NetworkNotifications'] and not state['DeviceNotifications'] and not state['WaterReminders']
  clip=json.loads((root/'clipboard/history.json').read_text(encoding='utf-8'));assert clip['Enabled']==False and clip['RetentionHours']==720
  assert check(h,301)==initial_startup
  results.append('PASS Save persists notch, notification and clipboard preferences')

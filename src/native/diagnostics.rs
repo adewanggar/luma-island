@@ -116,6 +116,116 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
             "PASS idle oval eyes look, blink, yield to hover and stop rendering after their cycle"
                 .into(),
         );
+        let synthetic = a.synthetic_input;
+        a.synthetic_input = false;
+        a.state.context_aware = true;
+        a.state.minimal = false;
+        a.browser_active = false;
+        a.game_active = false;
+        a.expanded = false;
+        a.hover = false;
+        a.open_anim = None;
+        a.peek = None;
+        a.clipboard.new_preview = Some(clipboard::Entry {
+            id: "context-fixture".into(),
+            kind: "text".into(),
+            text: "A copied text preview".into(),
+            at: Local::now(),
+            pinned: false,
+            width: 0,
+            height: 0,
+        });
+        a.poll_clipboard();
+        assert_eq!(a.peek.as_ref().unwrap().kind, PeekKind::Clipboard);
+        a.open_anim.as_mut().unwrap().start = Instant::now() - Duration::from_millis(400);
+        a.animation_tick();
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join("screenshots/context-clipboard.png"))?;
+        a.action(Action::ContextOpen, 0.0);
+        assert_eq!(a.page, 5);
+        assert!(a.expanded && a.peek.is_none());
+        a.expanded = false;
+        a.open_anim = None;
+        a.context.microphone = Some(context::Microphone {
+            id: "fixture".into(),
+            app: "ms-teams".into(),
+            muted: false,
+        });
+        a.reconcile_context();
+        assert_eq!(a.peek.as_ref().unwrap().kind, PeekKind::Microphone);
+        a.open_anim.as_mut().unwrap().start = Instant::now() - Duration::from_millis(400);
+        a.animation_tick();
+        assert!(a.hits.iter().any(|h| h.action == Action::ContextMute));
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join("screenshots/context-microphone.png"))?;
+        let (worker, commands, events) = context::Worker::fixture();
+        a.context_worker = Some(worker);
+        a.action(Action::ContextMute, 0.0);
+        assert!(matches!(commands.try_recv(),Ok(context::Command::Mute(id,true)) if id=="fixture"));
+        a.context.microphone.as_mut().unwrap().muted = true;
+        events.send(a.context.clone()).unwrap();
+        a.poll_context();
+        a.action(Action::ContextMute, 0.0);
+        assert!(
+            matches!(commands.try_recv(),Ok(context::Command::Mute(id,false)) if id=="fixture")
+        );
+        a.context_worker = None;
+        a.context_status.clear();
+        a.reconcile_context();
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join("screenshots/context-microphone-muted.png"))?;
+        a.context.microphone = None;
+        a.context.download = Some(context::Download {
+            name: "example.zip".into(),
+            bytes: 16 * 1024 * 1024,
+            count: 1,
+            stalled: false,
+        });
+        a.reconcile_context();
+        assert_eq!(a.peek.as_ref().unwrap().kind, PeekKind::Download);
+        a.open_anim.as_mut().unwrap().start = Instant::now() - Duration::from_millis(400);
+        a.animation_tick();
+        assert!(a.frame_clock.active());
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join("screenshots/context-download.png"))?;
+        a.context.download = None;
+        a.reconcile_context();
+        assert!(a.open_anim.unwrap().closing);
+        a.open_anim.as_mut().unwrap().start = Instant::now() - Duration::from_millis(400);
+        a.animation_tick();
+        assert!(a.peek.is_none() && !a.frame_clock.active());
+        a.game_active = true;
+        assert!(a.compact());
+        a.show_peek("Network", "Connected", MINT, false);
+        assert!(a.peek.is_none());
+        a.draw();
+        assert_eq!((a.window_width, a.window_height), (112.0, 5.0));
+        a.open();
+        assert!(a.expanded);
+        a.game_active = false;
+        a.state.context_aware = false;
+        a.open_anim = None;
+        a.expanded = false;
+        a.context.microphone = Some(context::Microphone {
+            id: "fixture".into(),
+            app: "chrome".into(),
+            muted: false,
+        });
+        a.reconcile_context();
+        assert!(a.peek.is_none());
+        a.context = context::Snapshot::default();
+        a.state.context_aware = true;
+        a.synthetic_input = synthetic;
+        a.frame_clock.stop();
+        results.push("PASS context clipboard preview, mic controls, download progress, game priority and opt-out".into());
         let sample_time = Local::now();
         for (id, kind, text, pinned) in [
             ("1111111111111111", "text", "A pinned clipboard note", true),

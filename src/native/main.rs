@@ -5,6 +5,7 @@ mod clipboard;
 mod diagnostics;
 mod dialogs;
 mod dropfiles;
+mod foreground;
 mod graphics;
 mod media;
 mod model;
@@ -42,6 +43,7 @@ const WM_NETWORK: u32 = WM_APP + 4;
 pub const WM_CLIPBOARD_READY: u32 = WM_APP + 5;
 pub const WM_CAPTURE_READY: u32 = WM_APP + 6;
 pub const WM_CAPTURE_SELECTION: u32 = WM_APP + 7;
+pub const WM_FOREGROUND_CHANGED: u32 = WM_APP + 8;
 pub const PAGE_COUNT: usize = 7;
 const BRIGHTNESS_GUID: windows_sys::core::GUID =
     windows_sys::core::GUID::from_u128(0x8ffee2c6_2d01_46be_adb9_398addc5b4ff);
@@ -186,6 +188,10 @@ pub struct App {
     pub current_art: usize,
     pub tray_icon: HICON,
     pub fullscreen: bool,
+    pub browser_active: bool,
+    pub foreground_enabled: bool,
+    pub last_foreground: HWND,
+    pub last_foreground_pid: u32,
     pub last_power: (u8, u8),
     pub last_caps: bool,
     pub last_language: usize,
@@ -248,6 +254,13 @@ impl App {
             current_art: 0,
             tray_icon: null_mut(),
             fullscreen: false,
+            browser_active: false,
+            foreground_enabled: !preview
+                && std::env::var("LUMA_TEST_FOREGROUND")
+                    .map(|v| v == "1")
+                    .unwrap_or_else(|_| std::env::var_os("LUMA_SYNTHETIC_INPUT").is_none()),
+            last_foreground: null_mut(),
+            last_foreground_pid: 0,
             last_power: (power.ACLineStatus, power.BatteryLifePercent),
             last_caps: GetKeyState(VK_CAPITAL as i32) & 1 != 0,
             last_language: GetKeyboardLayout(0) as usize,
@@ -263,6 +276,83 @@ impl App {
     pub unsafe fn save(&self) {
         if let Err(e) = self.store.save(&self.state) {
             log(&e);
+        }
+    }
+    pub fn compact(&self) -> bool {
+        foreground::compact(
+            self.state.minimal,
+            self.browser_active,
+            self.capture.recording(),
+        )
+    }
+    pub fn closed_size(&self) -> (f32, f32) {
+        if self.compact() {
+            (112.0, 5.0)
+        } else {
+            (150.0, 30.0)
+        }
+    }
+    pub unsafe fn compact_changed(&mut self, previous: bool) {
+        if previous == self.compact()
+            || self.peek.is_some()
+            || !self.dialog.is_null()
+            || self.capture.selecting
+            || self.capture.busy
+        {
+            return;
+        }
+        if self.expanded && !self.open_anim.is_some_and(|m| m.closing) {
+            if self.browser_active && !self.hover {
+                self.collapse();
+            }
+            return;
+        }
+        let from = self
+            .open_anim
+            .as_ref()
+            .map(|m| m.size())
+            .unwrap_or((self.window_width, self.window_height));
+        self.open_anim = Some(motion::ShapeMotion {
+            start: Instant::now(),
+            duration: Duration::from_millis(240),
+            from,
+            to: self.closed_size(),
+            closing: true,
+        });
+        self.closing = None;
+        self.animate();
+        self.draw();
+    }
+    pub unsafe fn refresh_foreground(&mut self, hwnd: HWND) {
+        if !self.foreground_enabled || hwnd.is_null() {
+            return;
+        }
+        let mut pid = 0;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid == 0
+            || pid == GetCurrentProcessId()
+            || (hwnd == self.last_foreground && pid == self.last_foreground_pid)
+        {
+            return;
+        }
+        self.last_foreground = hwnd;
+        self.last_foreground_pid = pid;
+        let previous = self.compact();
+        self.browser_active = foreground::browser_pid(pid);
+        self.frame_clock.record(
+            Duration::ZERO,
+            (self.window_width, self.window_height),
+            if self.browser_active {
+                "browser-focus"
+            } else {
+                "app-focus"
+            },
+        );
+        self.compact_changed(previous);
+        // Browsers retain the hover target even when their client area fills the screen.
+        if self.browser_active && self.fullscreen && !self.capture.selecting && !self.capture.busy {
+            self.fullscreen = false;
+            ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
         }
     }
     pub unsafe fn draw(&mut self) {
@@ -320,11 +410,7 @@ impl App {
             start: Instant::now(),
             duration: Duration::from_millis(300),
             from,
-            to: if self.state.minimal && !self.capture.recording() {
-                (112.0, 5.0)
-            } else {
-                (150.0, 30.0)
-            },
+            to: self.closed_size(),
             closing: true,
         });
         self.animate();
@@ -681,6 +767,7 @@ impl App {
         self.draw();
     }
     pub unsafe fn tick(&mut self) {
+        self.refresh_foreground(GetForegroundWindow());
         let now = Local::now();
         let mut redraw = false;
         redraw |= self.clipboard.poll() && self.page == 5 && self.expanded;
@@ -783,7 +870,8 @@ impl App {
             self.show_peek("Volume", format!("{}%", volume.unwrap_or(0)), WHITE, false);
         }
         self.last_volume = volume;
-        let fullscreen = !self.capture.recording() && is_fullscreen(self.hwnd);
+        let fullscreen =
+            !self.browser_active && !self.capture.recording() && is_fullscreen(self.hwnd);
         if fullscreen != self.fullscreen && !self.capture.busy && !self.capture.selecting {
             self.fullscreen = fullscreen;
             ShowWindow(
@@ -902,12 +990,14 @@ impl App {
                 self.draw();
             }
             102 => {
+                let previous = self.compact();
                 self.state.minimal = !self.state.minimal;
                 self.save();
+                self.compact_changed(previous);
                 self.draw();
             }
             103 => {
-                MessageBoxW(self.hwnd,wide("Luma 1.3.0\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
+                MessageBoxW(self.hwnd,wide("Luma 1.3.1\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
             }
             104 => {
                 PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
@@ -1069,6 +1159,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
             | WM_CAPTURE_READY
             | WM_CAPTURE_SELECTION
             | WM_HOTKEY
+            | WM_FOREGROUND_CHANGED
     );
     if !handled {
         return DefWindowProcW(hwnd, msg, w, l);
@@ -1292,13 +1383,16 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                 }
             }
             WM_CLIPBOARDUPDATE => a.clipboard.changed(),
+            WM_FOREGROUND_CHANGED => a.refresh_foreground(GetForegroundWindow()),
             WM_CLIPBOARD_READY => {
                 if a.clipboard.poll() && a.page == 5 && a.expanded {
                     a.draw();
                 }
             }
             WM_CAPTURE_READY => {
+                let previous = a.compact();
                 if a.capture.poll() {
+                    a.compact_changed(previous);
                     if a.capture.recording() && !a.capture.stopping() {
                         RegisterHotKey(
                             hwnd,
@@ -1406,6 +1500,12 @@ fn main() {
 unsafe fn run() -> Result<(), String> {
     let args: Vec<String> = std::env::args().collect();
     let _ = windows::Win32::System::Ole::OleInitialize(None);
+    if args
+        .iter()
+        .any(|s| s == "--foreground-fixture" || s == "--foreground-fixture-fullscreen")
+    {
+        return foreground::fixture(args.iter().any(|s| s == "--foreground-fixture-fullscreen"));
+    }
     if args.iter().any(|s| s == "--clipboard-test") {
         let root = Store::new().root;
         let results = clipboard::integration_check(&root)?;
@@ -1488,6 +1588,7 @@ unsafe fn run() -> Result<(), String> {
     }
     let mut app = App::new(hwnd, scale, preview)?;
     app.draw();
+    app.refresh_foreground(GetForegroundWindow());
     if preview {
         diagnostics::ui_check(&mut app, args.iter().any(|x| x == "--ui-test"))?;
         app.save();
@@ -1502,7 +1603,13 @@ unsafe fn run() -> Result<(), String> {
     app.tray(true);
     DragAcceptFiles(hwnd, 1);
     let frame_handle = app.frame_clock.handle;
+    let observe_foreground = app.foreground_enabled;
     APP.with(|c| *c.borrow_mut() = Some(app));
+    let _foreground_watcher = if observe_foreground {
+        foreground::Watcher::start(hwnd)
+    } else {
+        None
+    };
     let _drop_target = dropfiles::register(hwnd);
     let power_notification =
         RegisterPowerSettingNotification(hwnd, &BRIGHTNESS_GUID, DEVICE_NOTIFY_WINDOW_HANDLE);

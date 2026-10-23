@@ -18,7 +18,7 @@ u.GetWindowRect.argtypes = [w.HWND, c.POINTER(w.RECT)]
 u.IsWindowVisible.argtypes = [w.HWND]
 u.GetWindowTextW.argtypes = [w.HWND,w.LPWSTR,c.c_int]
 pointer = w.POINT(); u.GetCursorPos(c.byref(pointer))
-p = subprocess.Popen([str(root / 'dist/Luma/Luma.exe')], env={**os.environ, 'LUMA_DATA': str(out), 'LUMA_TRACE_FRAMES': '1'}, cwd=root)
+p = subprocess.Popen([str(root / 'dist/Luma/Luma.exe')], env={**os.environ, 'LUMA_DATA': str(out), 'LUMA_TRACE_FRAMES': '1', 'LUMA_TEST_FOREGROUND': '0'}, cwd=root)
 hwnd, last_pointer = None, None
 try:
     deadline = time.monotonic() + 6

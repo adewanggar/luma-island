@@ -16,7 +16,7 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
         }
     } else if a.peek.is_some() {
         360.0
-    } else if a.state.minimal && !a.capture.recording() {
+    } else if a.compact() {
         112.0
     } else {
         150.0
@@ -25,7 +25,7 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
         OPEN_HEIGHT
     } else if a.peek.is_some() {
         60.0
-    } else if a.state.minimal && !a.capture.recording() {
+    } else if a.compact() {
         5.0
     } else {
         30.0
@@ -97,7 +97,7 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
         return;
     }
     if !a.expanded || a.open_anim.is_some_and(|m| m.closing && w < 200.0) {
-        if !a.state.minimal && !a.capture.recording() {
+        if !a.compact() && !a.capture.recording() {
             if a.media.playing {
                 for i in 0..5 {
                     r.round_rect(
@@ -265,11 +265,7 @@ unsafe fn button(
     });
 }
 unsafe fn header(a: &App, r: &mut Renderer) {
-    let pose = motion::header_pose(
-        a.window_width,
-        a.state.minimal && !a.capture.recording(),
-        a.lyrics,
-    );
+    let pose = motion::header_pose(a.window_width, a.compact(), a.lyrics);
     let clip = r.save();
     r.clip(
         r.ox + 14.0,
@@ -300,12 +296,12 @@ unsafe fn header(a: &App, r: &mut Renderer) {
 }
 
 unsafe fn shared_header(a: &App, r: &mut Renderer, width: f32) {
-    if a.state.minimal && !a.capture.recording() && width < 125.0 {
+    if a.compact() && width < 125.0 {
         return;
     }
     let old = r.ox;
     r.ox = 0.0;
-    let pose = motion::header_pose(width, a.state.minimal && !a.capture.recording(), a.lyrics);
+    let pose = motion::header_pose(width, a.compact(), a.lyrics);
     let level = if a.last_power.1 <= 100 {
         a.last_power.1 as f32 / 100.0
     } else {

@@ -20,6 +20,8 @@ try {
     Get-Content (Join-Path $env:LUMA_DATA 'ui-test-results.txt')
     & python (Join-Path $PSScriptRoot 'analysis\native_ui_probe.py') $app (Join-Path $root 'controls')
     if ($LASTEXITCODE -ne 0) { throw 'Native controls failed' }
+    & python (Join-Path $PSScriptRoot 'analysis\native_browser_probe.py') $app (Join-Path $root 'browser')
+    if ($LASTEXITCODE -ne 0) { throw 'Browser foreground behavior failed' }
     foreach ($mode in @('clipboard','capture')) {
         $env:LUMA_DATA = Join-Path $root ($mode + '-integration')
         $integration = Start-Process -FilePath $app -ArgumentList ('--' + $mode + '-test') -PassThru -WindowStyle Hidden

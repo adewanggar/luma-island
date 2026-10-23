@@ -104,3 +104,18 @@ RAM idle 1.3.0: working set median **28.52 MiB**, private bytes **5.64 MiB**, li
 
 EXE 1.3.0: 992,256 byte, SHA-256 `bd4f95fb2294918f820dcaaf4826e1777ec8d6ebb32b46457ca4dca9f94e3be3`.
 Installer 1.3.0: 2,732,999 byte, SHA-256 `c85faf816f9cced4f9125fa50449f37799882a0071aa655995d76cc81d76ef80`. Archive lulus dan payload hasil ekstraksi sama persis dengan EXE yang diuji. Pembuatan installer kini memakai folder staging unik agar kegagalan pembaruan resource tidak menimpa installer terakhir yang berhasil.
+
+## Mode garis saat browser aktif 1.3.1
+
+Notch tertutup otomatis menjadi 112 × 5 px saat jendela browser aktif, dengan transisi 240 ms dari ukuran sebelumnya. Hover tetap membuka panel 420 × 164 px; leave menggunakan delay dan bounce yang sama, kemudian kembali ke garis. Beralih ke aplikasi lain memulihkan ukuran tertutup 150 × 30 px. Preferensi minimal manual tetap terpisah dan tidak ditulis ulang oleh konteks browser. Selama merekam, indikator merah/durasi mempertahankan tinggi 30 px. Browser fullscreen tetap menyediakan target hover, sementara perilaku menyembunyikan notch pada aplikasi fullscreen lainnya dipertahankan.
+
+Deteksi memakai event EVENT_SYSTEM_FOREGROUND dengan SetWinEventHook out-of-context/skip-own-process. Callback hanya mengantrekan pesan ke UI thread; executable diperiksa lewat QueryFullProcessImageNameW dengan akses query terbatas. Hasil di-cache berdasarkan HWND/PID, dengan fallback pada tick yang sudah tersedia. Browser yang dikenali meliputi Chrome, Edge, Firefox, Brave, Opera, Vivaldi, Chromium dan beberapa varian. Kelas Chromium saja tidak cukup untuk menganggap Codex/VS Code sebagai browser. Tidak membaca judul, isi tab, URL atau halaman. Fokus pada jendela Luma sendiri mempertahankan konteks aplikasi sebelumnya, sehingga interaksi notch tidak mematikan mode browser.
+
+Animasi penutupan ke garis membatasi tinggi minimum 2 px selama bounce, sehingga bentuk dan area hover tidak menjadi nol/negatif. Seluruh frame timer tetap berhenti setelah animasi selesai.
+
+**87 pemeriksaan lulus**: 25 unit, 25 UI/render/alur, 16 kontrol native, 7 pengujian foreground browser, 6 clipboard native, 4 capture/codec dan 4 SMTC. Harness foreground menjalankan fixture miliknya sendiri dengan identitas executable Chrome/Firefox serta non-browser, menerima event foreground asli, dan memeriksa target hit-test garis, hover, perpindahan aplikasi, fullscreen dan preferensi tersimpan. Hasil final: `analysis/luma-verification-985fcf5007d34a80876dc403b7cb3cf7`. Snapshot `browser-line.png` dan `browser-hover.png` terdapat di subfolder UI; trace foreground ada di subfolder browser.
+
+Baseline gerakan normal: 327 frame, median 16.671 ms (**59.98 fps**), p95 19.344 ms, maksimum 27.109 ms, waktu render p95 8.264 ms. Leave sampai mulai menutup 108.15–114.48 ms. Dalam baseline ini observer browser dimatikan dengan flag harness agar target tertutup tetap 150 × 30; perilaku browser diperiksa terpisah oleh tujuh uji foreground. Data: `analysis/luma-motion-20261023-174059`. RAM 28.52 MiB yang tercatat di bagian sebelumnya berasal dari 1.3.0 dan tidak diukur ulang untuk perubahan fokus ini.
+
+EXE 1.3.1: 998,912 byte, SHA-256 `4b52c89a62dbaf2072bebd965690a1ce22fe763e61528867c617c315f6fbc840`.
+Installer 1.3.1: 2,736,035 byte, SHA-256 `3a3c5cda38c9ccb692402636487b2a5701fcde10ba15b176004377d4048353eb`. Archive lulus dan executable hasil ekstraksi identik dengan build yang diuji.

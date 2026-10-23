@@ -1,4 +1,4 @@
-# Luma 1.3.0
+# Luma 1.3.1
 
 Desktop notch untuk Windows, dibangun ulang memakai **Rust dan API Windows native** berdasarkan analisis MCP REA + Ghidra terhadap aplikasi referensi. Nama, ikon, dan ilustrasi kini memakai identitas **Luma**. Source utama ada di `src/native`; runtime aplikasi tidak memakai WPF, .NET, Electron, atau WebView.
 
@@ -12,6 +12,8 @@ Tutup versi WPF lama sebelum menggunakan Luma. Build lama diarsipkan di `analysi
 
 Hover notch di tengah atas layar untuk membuka. Gunakan panah, titik halaman, roda mouse, tombol kiri/kanan, atau geser pada area kosong untuk berpindah halaman. Klik kanan atau ikon tray membuka pengaturan dan Exit.
 
+Saat browser seperti Chrome, Edge, Firefox, Brave, Opera atau Vivaldi aktif, notch tertutup otomatis menyusut menjadi garis 112 × 5 px agar tab browser tetap leluasa. Hover pada garis tetap membuka panel normal; keluar kursor menutupnya kembali menjadi garis. Ketika pindah ke aplikasi lain, ukuran biasa kembali dengan animasi singkat. Preferensi **Minimal notch** manual tidak berubah. Browser fullscreen tetap menyediakan garis yang bisa di-hover; indikator rekaman tetap mendapat prioritas dan terlihat saat merekam.
+
 Tampilan 1.2.0 memakai satu permukaan hitam tanpa kartu besar: informasi musik sejajar dengan sampul, timer fokus di tengah, progres air berupa garis, dan daftar tugas memakai pemisah tipis. Navigasi tetap menggunakan titik halaman dan panah samping. Kontrol musik memakai ikon vektor sederhana; tombol play/pause berdiameter 34 px dan ikon previous/next setinggi 12 px, dengan area klik yang lebih luas daripada ikonnya.
 
 ## Gerakan dan performa
@@ -23,6 +25,7 @@ Tampilan 1.2.0 memakai satu permukaan hitam tanpa kartu besar: informasi musik s
 - Geser halaman 340 ms, dengan ease-out, clipping, dan antrean tujuan terakhir saat input cepat. Header, panah dan indikator tetap diam.
 - Hover tombol membesar maksimal 5% dengan ease-out 140 ms; saat kursor keluar ukurannya kembali halus. Area klik tetap stabil dan timer berhenti setelah animasi selesai.
 - Timer frame dibatalkan ketika animasi selesai. Jam dan pengingat diperiksa sekali per detik; gambar tidak digambar ulang untuk setiap perubahan timeline media yang tidak mengubah tampilan.
+- Pergantian browser dikenali lewat executable proses jendela aktif dengan event foreground Windows. Aplikasi Electron seperti Codex/VS Code tidak dianggap browser hanya karena memakai kelas jendela Chromium. Tidak membaca isi tab atau halaman; pemeriksaan proses di-cache selama jendela/PID yang aktif tidak berubah. Hook menggunakan [SetWinEventHook](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwineventhook) dengan fallback pada tick yang sudah ada.
 - Sampul media didekode ke cache maksimum 256 px; byte sampul berbagi kepemilikan tanpa salinan setiap pembaruan.
 
 Angka pengukuran build final, metode, interval frame, dan perbandingan dengan binary asli tersedia di [laporan native](analysis/LUMA_NATIVE.md). Pengukuran frame adalah waktu pengiriman render ke Windows, bukan jaminan setiap frame tampil di monitor dalam semua kondisi.
@@ -59,6 +62,8 @@ python analysis/benchmark_native.py
 Installer memakai Inno Setup dari `tools/innosetup/tools/ISCC.exe` atau PATH. `test.ps1` menjalankan unit test Rust, render tujuh halaman, antrean transisi, hover, penyimpanan, editor tugas, pengaturan air Win32, kontrol clipboard/capture dan integrasi media melalui audio lokal senyap. PNG dan MP4 diuji lewat encoder/decoder native, termasuk rekaman pendek area desktop. Uji clipboard menyalin fixture sementara dan memulihkan format sebelumnya; bila semua format tidak dapat dipertahankan, uji tersebut dilewati tanpa mengubah clipboard. Probe kontrol memerlukan Python dan Pillow; benchmark memerlukan `psutil`. Probe gerakan memindahkan pointer sebentar pada jendela uji dan mengembalikannya jika pengguna tidak memindahkannya sendiri.
 
 Setiap folder `LUMA_DATA` memiliki single-instance guard sendiri agar pengujian tidak mengambil alih aplikasi pengguna. Probe kontrol menggunakan pesan input sintetis pada proses uji dengan `LUMA_SYNTHETIC_INPUT=1`, tanpa menangkap atau memindahkan pointer sistem.
+
+Probe browser memakai jendela fixture milik harness dengan identitas executable Chrome/Firefox serta aplikasi non-browser. Uji mencakup foreground event asli, area hover garis, buka/tutup, pindah aplikasi, browser fullscreen dan preferensi minimal. `LUMA_TEST_FOREGROUND=1` mengaktifkan observer pada profil sintetis tersebut; `0` mematikannya untuk baseline gerakan normal.
 
 Bukti mentah ada di folder `analysis/luma-verification-*`, `analysis/luma-motion-*`, dan `analysis/luma-memory-*`. `LUMA_TRACE_FRAMES=1` mengaktifkan pencatatan frame khusus diagnostik; penggunaan normal tidak menyimpan trace.
 

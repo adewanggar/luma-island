@@ -17,5 +17,6 @@ analysis/rebuilt-*/
 !/analysis/REVERSE_ENGINEERING.md
 !/analysis/LUMA_NATIVE.md
 !/analysis/native_ui_probe.py
+!/analysis/native_browser_probe.py
 !/analysis/probe_motion.py
 !/analysis/benchmark_native.py

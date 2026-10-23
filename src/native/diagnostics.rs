@@ -112,6 +112,53 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
         a.capture.shutdown();
         a.expanded = true;
         results.push("PASS minimal mode keeps a visible recording indicator".into());
+        a.expanded = false;
+        a.open_anim = None;
+        a.draw();
+        let manual = a.state.minimal;
+        let previous = a.compact();
+        a.browser_active = true;
+        a.compact_changed(previous);
+        a.open_anim.as_mut().unwrap().start = Instant::now() - Duration::from_millis(260);
+        a.animation_tick();
+        assert_eq!((a.window_width, a.window_height), (112.0, 5.0));
+        assert_eq!(a.state.minimal, manual);
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join("screenshots/browser-line.png"))?;
+        results.push(
+            "PASS browser focus animates to a thin line without changing manual minimal preference"
+                .into(),
+        );
+        a.open();
+        a.open_anim.as_mut().unwrap().start = Instant::now() - Duration::from_millis(400);
+        a.animation_tick();
+        assert_eq!((a.window_width, a.window_height), (420.0, ui::OPEN_HEIGHT));
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join("screenshots/browser-hover.png"))?;
+        a.collapse();
+        a.open_anim.as_mut().unwrap().start = Instant::now() - Duration::from_millis(350);
+        a.animation_tick();
+        assert_eq!(a.window_height, 5.0);
+        results.push("PASS browser line opens on hover and closes back to the line".into());
+        let previous = a.compact();
+        a.browser_active = false;
+        a.compact_changed(previous);
+        a.open_anim.as_mut().unwrap().start = Instant::now() - Duration::from_millis(260);
+        a.animation_tick();
+        assert_eq!((a.window_width, a.window_height), (150.0, 30.0));
+        results.push("PASS leaving the browser restores the normal collapsed notch".into());
+        a.browser_active = true;
+        a.capture.preview_recording(83);
+        a.draw();
+        assert_eq!(a.window_height, 30.0);
+        a.capture.shutdown();
+        a.browser_active = false;
+        results.push("PASS browser mode retains recording duration visibility".into());
+        a.expanded = true;
         a.page = 1;
         a.focus.toggle();
         assert!(a.focus.running);

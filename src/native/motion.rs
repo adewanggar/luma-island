@@ -42,8 +42,8 @@ impl ShapeMotion {
     pub fn size(&self) -> (f32, f32) {
         let p = bounce(self.start.elapsed().as_secs_f32() / self.duration.as_secs_f32());
         (
-            self.from.0 + (self.to.0 - self.from.0) * p,
-            self.from.1 + (self.to.1 - self.from.1) * p,
+            (self.from.0 + (self.to.0 - self.from.0) * p).max(8.0),
+            (self.from.1 + (self.to.1 - self.from.1) * p).max(2.0),
         )
     }
 }
@@ -164,6 +164,19 @@ mod tests {
     fn sixty_hertz_and_quick_leave() {
         assert!((FRAME.as_secs_f64() * 60.0 - 1.0).abs() < 0.00001);
         assert!(LEAVE_DELAY < Duration::from_millis(100));
+    }
+    #[test]
+    fn thin_notch_bounce_stays_visible() {
+        for elapsed in (0..=300).step_by(3) {
+            let motion = ShapeMotion {
+                start: Instant::now() - Duration::from_millis(elapsed),
+                duration: Duration::from_millis(300),
+                from: (420.0, 164.0),
+                to: (112.0, 5.0),
+                closing: true,
+            };
+            assert!(motion.size().1 >= 2.0);
+        }
     }
     #[test]
     fn shared_header_grows_and_moves_continuously() {

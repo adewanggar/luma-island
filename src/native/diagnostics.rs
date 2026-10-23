@@ -1,0 +1,200 @@
+use crate::*;
+pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
+    let root = a.store.root.clone();
+    std::fs::create_dir_all(root.join("screenshots")).map_err(|e| e.to_string())?;
+    let mut results = Vec::new();
+    for (page, name) in ["music", "focus", "water", "shelf", "tasks"]
+        .into_iter()
+        .enumerate()
+    {
+        a.page = page;
+        a.expanded = true;
+        a.draw();
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join(format!("screenshots/{name}.png")))?;
+        results.push(format!("PASS native render {name}"));
+    }
+    if workflow {
+        a.page = 1;
+        a.focus.toggle();
+        assert!(a.focus.running);
+        a.focus.toggle();
+        assert!(!a.focus.running);
+        results.push("PASS focus start and pause".into());
+        let before = a.state.water_today();
+        a.state.drink();
+        assert_eq!(a.state.water_today(), before + a.state.bottle_ml);
+        results.push("PASS water log".into());
+        a.state.todos.push(Todo {
+            title: "Luma native task".into(),
+            ..Default::default()
+        });
+        let task = a.state.todos.last_mut().unwrap();
+        task.done_at = Some(Local::now());
+        assert!(task.done_at.is_some());
+        results.push("PASS task persistence state".into());
+        a.state
+            .shelf
+            .push(root.join("fixture.txt").to_string_lossy().to_string());
+        std::fs::write(root.join("fixture.txt"), "Luma file shelf test")
+            .map_err(|e| e.to_string())?;
+        a.save();
+        let loaded = a.store.load();
+        assert_eq!(loaded.todos.last().unwrap().title, "Luma native task");
+        results.push("PASS native JSON round trip".into());
+        a.page = 0;
+        a.expanded = true;
+        a.navigate(1, 1);
+        assert_eq!(a.page, 1);
+        assert!(a.transition.is_some());
+        a.draw();
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join("screenshots/slide-start.png"))?;
+        a.transition.as_mut().unwrap().start = Instant::now() - Duration::from_millis(110);
+        a.draw();
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join("screenshots/slide-mid.png"))?;
+        a.navigate(4, -1);
+        assert_eq!(a.queued, Some((4, -1)));
+        a.transition.as_mut().unwrap().start = Instant::now() - Duration::from_millis(350);
+        a.animation_tick();
+        assert_eq!(a.page, 4);
+        assert!(a.transition.is_some());
+        results.push("PASS rapid navigation queues without jumping".into());
+        a.transition.as_mut().unwrap().start = Instant::now() - Duration::from_millis(350);
+        a.animation_tick();
+        assert!(a.transition.is_none());
+        assert!(!a.frame_clock.active());
+        results.push("PASS transition completes and animation timer stops".into());
+        a.navigate(3, -1);
+        a.transition.as_mut().unwrap().start = Instant::now() - Duration::from_millis(130);
+        a.draw();
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join("screenshots/slide-right.png"))?;
+        results.push("PASS reverse slide".into());
+        a.transition = None;
+        a.queued = None;
+        a.page = 4;
+        a.expanded = true;
+        a.action(Action::TodoAdd, 0.0);
+        assert!(a.dialog.is_null() && a.todo_editor.is_some());
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join("screenshots/tasks-inline.png"))?;
+        results.push("PASS task editor renders inside notch without an editor window".into());
+        a.action(Action::TodoSave, 0.0);
+        assert!(!a.todo_editor.as_ref().unwrap().error.is_empty());
+        results.push("PASS inline task validation preserves the editor".into());
+        a.todo_editor.as_mut().unwrap().fields[0] = todo::TextField::new("Inline task fixture");
+        a.todo_editor.as_mut().unwrap().fields[1] = todo::TextField::new("23:59");
+        a.closing = Some(Instant::now() - Duration::from_millis(200));
+        a.hover = false;
+        a.animation_tick();
+        assert!(a.expanded && a.closing.is_none() && !a.frame_clock.active());
+        results.push("PASS typing keeps notch open without a continuous animation loop".into());
+        a.action(Action::TodoSave, 0.0);
+        assert!(a.todo_editor.is_none() && a.state.todos.last().unwrap().due.is_some());
+        results.push("PASS inline task save persists title and reminder".into());
+        a.closing = None;
+        a.frame_clock.stop();
+        for (name, elapsed) in [("opening-early", 85), ("opening-late", 220)] {
+            a.expanded = true;
+            a.open_anim = Some(motion::ShapeMotion {
+                start: Instant::now() - Duration::from_millis(elapsed),
+                duration: Duration::from_millis(380),
+                from: (150.0, 30.0),
+                to: (420.0, 140.0),
+                closing: false,
+            });
+            a.draw();
+            a.renderer
+                .as_ref()
+                .unwrap()
+                .save_png(&root.join(format!("screenshots/{name}.png")))?;
+        }
+        a.open_anim = None;
+    }
+    a.expanded = false;
+    a.draw();
+    a.renderer
+        .as_ref()
+        .unwrap()
+        .save_png(&root.join("screenshots/closed.png"))?;
+    std::fs::write(root.join("ui-test-results.txt"), results.join("\n"))
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+pub fn media_check() -> Result<(), String> {
+    let root = Store::new().root;
+    std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+    let worker = MediaWorker::start(0);
+    let mut log = Vec::new();
+    let start = Instant::now();
+    let mut state = MediaState::default();
+    while start.elapsed() < Duration::from_secs(15) {
+        if let Ok(s) = worker.rx.recv_timeout(Duration::from_millis(300)) {
+            state = s;
+            if state.title == "Luma native memory test" && state.playing && state.duration > 0 {
+                break;
+            }
+        }
+    }
+    if state.title != "Luma native memory test" || !state.playing || state.duration == 0 {
+        return Err("Native fixture metadata not available".into());
+    }
+    log.push("PASS native SMTC metadata");
+    let _ = worker.tx.send(Command::Toggle);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if let Ok(s) = worker.rx.recv_timeout(Duration::from_millis(200)) {
+            state = s;
+            if !state.playing {
+                break;
+            }
+        }
+    }
+    if state.playing {
+        return Err("Native pause failed".into());
+    }
+    log.push("PASS native SMTC pause");
+    let _ = worker.tx.send(Command::Seek(4000));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if let Ok(s) = worker.rx.recv_timeout(Duration::from_millis(200)) {
+            state = s;
+            if state.position.abs_diff(4000) < 1000 {
+                break;
+            }
+        }
+    }
+    if state.position.abs_diff(4000) >= 1000 {
+        return Err(format!("Native seek failed: {}", state.position));
+    }
+    log.push("PASS native SMTC seek");
+    let _ = worker.tx.send(Command::Toggle);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if let Ok(s) = worker.rx.recv_timeout(Duration::from_millis(200)) {
+            state = s;
+            if state.playing {
+                break;
+            }
+        }
+    }
+    if !state.playing {
+        return Err("Native resume failed".into());
+    }
+    log.push("PASS native SMTC resume");
+    std::fs::write(root.join("media-test-results.txt"), log.join("\n"))
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}

@@ -1,0 +1,62 @@
+# Luma 1.1.1: native Rust dan verifikasi
+
+23 Oktober 2026. Binary `dist/Luma/Luma.exe`: 870,400 byte (850.0 KiB). SHA-256: `22a5c8459cdcc87370c92bad9030083ca1668a74a3e8c51d988fd42732e1fc2d`. PE AMD64; CLR directory size `0`. Runtime tidak menggunakan WPF, .NET, Electron atau WebView.
+
+## Editor tugas di dalam notch
+
+Tambah dan edit tugas sekarang berlangsung langsung pada panel TodoList, mengikuti referensi pengguna: judul, pengingat opsional, Cancel dan Save. Tidak membuat HWND editor tugas baru. Input mendukung Unicode, Tab antar kolom, Enter untuk menyimpan, Escape untuk batal, panah, Home/End, Backspace/Delete, seleksi dan Ctrl+A/C/X/V. Validasi ditampilkan pada panel yang sama. Kursor keluar tidak menutup formulir yang sedang diisi. Timer caret 500 ms dihentikan saat selesai atau pindah halaman; tidak menggunakan loop animasi terus-menerus.
+
+Pengingat menerima HH:mm atau yyyy-MM-dd HH:mm. Jam yang sudah lewat dijadwalkan ke hari berikutnya. Data tugas tetap memakai JSON Luma yang sama; mengedit tidak membuat tugas duplikat. Pengaturan air tetap memakai dialog Win32.
+
+[Pratinjau editor](luma-verification-7af62b5134314c74bca60732e1a2d3b8/ui/screenshots/tasks-inline.png). [Hasil input native](luma-verification-7af62b5134314c74bca60732e1a2d3b8/controls/native-controls-results.txt) mencakup judul Unicode, Tab, pengingat, Save, edit tugas yang sama, Cancel, selesai, pengaturan air dan Drink.
+
+## Header yang mengikuti perubahan ukuran
+
+Ikon baterai/charging dan jam digambar sebagai elemen bersama pada kondisi tertutup dan terbuka. Posisi dan ukurannya dihitung dari lebar notch yang sama dengan animasi bentuk. Ikon membesar dari radius 6 menjadi 7 px; jam dari 14 menjadi 15.5 px. Tanggal muncul bertahap pada ruang antara ikon dan jam, dengan clipping agar tidak menimpa jam. Pada geser halaman, posisi header tidak berganti. Saat ditutup, elemen yang sama kembali secara kontinu ke posisi awal.
+
+Unit test memeriksa endpoint posisi, perubahan skala dan kontinuitas interpolasi. Snapshot membuka dan menutup tersedia bersama log UI.
+
+## Penjadwalan gerakan
+
+Versi sebelumnya memakai WM_TIMER 16 ms dan pemeriksaan leave pada tick 1 detik dengan delay 550 ms. Kini message pump menunggu high-resolution waitable timer 60 Hz atau pesan Windows. Deadline maju setiap 16.666667 ms; frame terlambat dilewati tanpa menumpuk antrean.
+
+Buka 380 ms, tutup 300 ms dengan overshoot ringan sekitar 3%. Keluar selama 90 ms memulai penutupan pada frame berikutnya. Hover kembali saat menutup melanjutkan dari ukuran saat itu. Geser halaman 340 ms memakai quintic ease-out, clipping isi panel dan antrean tujuan terakhir untuk input cepat. Timer frame dibatalkan setelah animasi selesai.
+
+| Pengukuran lokal | Hasil |
+| --- | ---: |
+| Jumlah frame | 326 |
+| Interval median / p95 / maksimum | 16.612 / 18.949 / 20.736 ms |
+| Cadence berdasarkan median interval | 60.2 fps |
+| Waktu render p95 | 6.357 ms |
+| Leave sampai mulai menutup | 104.95–108.43 ms |
+| Lebar buka maksimum / target 420 | 428.0 px |
+| Lebar tutup minimum / target 150 | 142.0 px |
+
+Uji menjalankan tiga siklus hover, geser kiri/kanan dan tutup menggunakan pointer pada jendela uji, serta pembalikan saat menutup. Timestamp diambil setelah UpdateLayeredWindow pada UI thread: ini mengukur cadence pengiriman render, bukan menghitung frame yang benar-benar dipresentasikan monitor oleh DWM. [Ringkasan mentah](luma-motion-20261023-133337/motion-summary.json), [trace](luma-motion-20261023-133337/frame-trace.json), [harness](probe_motion.py).
+
+## Pemakaian memori
+
+Versi awal C#/WPF memuat CLR dan framework UI. Luma dikirim sebagai Rust native dengan Win32, GDI+, OLE drag/drop dan worker SMTC berbasis event. Jam/pengingat diperiksa satu kali per detik. Perubahan timeline media biasa tidak memaksa repaint notch yang diam. Sampul dikecilkan menjadi maksimum 256 px; data sampul berbagi Arc tanpa disalin setiap event.
+
+| Aplikasi | Kondisi | Working set median (MiB) | Private bytes median (MiB) |
+| --- | --- | ---: | ---: |
+| Luma Rust | idle | 27.83 | 5.47 |
+| Original Rust | idle | 14.54 | 70.38 |
+| Luma Rust | music | 28.64 | 5.85 |
+| Original Rust | music | 14.21 | 75.80 |
+
+Metode: panel tertutup; folder data baru terisolasi; warmup 8 detik; lima sampel berjarak 0.5 detik; satu aplikasi pada satu waktu. Musik memakai pemutar lokal senyap 120 detik yang sama, di proses terpisah, setelah metadata/pause/seek/resume diverifikasi. Kedua notch bertindak sebagai pengontrol; memori pemutar tidak dihitung. Tidak ada pemangkasan working set oleh harness atau Luma.
+
+Working set mencakup halaman shared yang resident; private bytes adalah memori committed privat, bukan private working set atau kolom Memory Task Manager. Working set referensi berfluktuasi cukup besar dalam sampel pendek. Angka dapat berubah menurut DPI, sampul, pemutar, driver dan beban sistem; pengukuran ini bukan uji kebocoran jangka panjang. [Semua sampel](luma-memory-20261023-133345/memory.json), [harness](benchmark_native.py).
+
+## Pemeriksaan dan artefak
+
+40 pemeriksaan lulus: 14 unit test Rust, 16 pemeriksaan UI/render/alur/transisi/persistensi, 6 pemeriksaan input nyata, dan 4 pemeriksaan SMTC. Media mencakup metadata, pause, seek dan resume. [Log UI](luma-verification-7af62b5134314c74bca60732e1a2d3b8/ui/ui-test-results.txt), [log SMTC](luma-verification-7af62b5134314c74bca60732e1a2d3b8/media/media-test-results.txt).
+
+Nama, ikon executable/tray/installer, placeholder musik dan folder data baru memakai Luma. Ikon serta artwork dibuat menggunakan skill imagegen; hasil asli, ICO dan prompt lengkap tersedia di [assets/README.md](../assets/README.md). Aset akhir tertanam dalam executable. JSON prototipe lama dapat dimigrasi tanpa mengubah file asal.
+
+Bukti MCP REA + Ghidra 12.1.4 tetap tersimpan pada [laporan analisis referensi](REVERSE_ENGINEERING.md). Binary asli tidak dimodifikasi. Luma adalah penulisan ulang independen dan belum diklaim identik 100%; batas kesamaan dan fitur yang belum diverifikasi tercatat di [README](../README.md).
+
+## Paket final
+
+LumaSetup.exe: 2,686,973 byte. SHA-256 `0b32a231dc95b21c91365e81e84c1b2e85716cd8fa8c20f8b17b25f9d76a125e`. Integritas archive lulus; EXE hasil ekstraksi identik dengan build yang diuji. Manifest: `dist/SHA256SUMS.txt`.

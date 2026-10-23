@@ -1,0 +1,41 @@
+$ErrorActionPreference = 'Stop'
+$localCargo = Join-Path $PSScriptRoot 'tools\rust\cargo\bin\cargo.exe'
+if (Test-Path -LiteralPath $localCargo) {
+    $env:CARGO_HOME = Join-Path $PSScriptRoot 'tools\rust\cargo'
+    $env:RUSTUP_HOME = Join-Path $PSScriptRoot 'tools\rust\rustup'
+    $cargo = $localCargo
+} else { $cargo = (Get-Command cargo.exe -ErrorAction Stop).Source }
+Push-Location $PSScriptRoot
+$previousData = $env:LUMA_DATA
+$fixture = $null
+try {
+    & $cargo test --locked
+    if ($LASTEXITCODE -ne 0) { throw 'Rust model tests failed' }
+    & ./build.ps1
+    $app = Join-Path $PSScriptRoot 'dist\Luma\Luma.exe'
+    $root = Join-Path $PSScriptRoot ('analysis\luma-verification-' + [Guid]::NewGuid().ToString('N'))
+    $env:LUMA_DATA = Join-Path $root 'ui'
+    $ui = Start-Process -FilePath $app -ArgumentList '--ui-test' -PassThru -WindowStyle Hidden
+    if (-not $ui.WaitForExit(20000) -or $ui.ExitCode -ne 0) { throw "UI tests failed: $root" }
+    Get-Content (Join-Path $env:LUMA_DATA 'ui-test-results.txt')
+    & python (Join-Path $PSScriptRoot 'analysis\native_ui_probe.py') $app (Join-Path $root 'controls')
+    if ($LASTEXITCODE -ne 0) { throw 'Native controls failed' }
+    $fixtureData = Join-Path $root 'fixture'
+    $env:LUMA_DATA = $fixtureData
+    $fixture = Start-Process -FilePath $app -ArgumentList '--media-fixture' -PassThru -WindowStyle Hidden
+    $deadline = (Get-Date).AddSeconds(20)
+    while (-not (Test-Path (Join-Path $fixtureData 'ready.txt'))) {
+        if ($fixture.HasExited -or (Get-Date) -gt $deadline) { throw 'Media fixture did not start' }
+        Start-Sleep -Milliseconds 200
+    }
+    $env:LUMA_DATA = Join-Path $root 'media'
+    $media = Start-Process -FilePath $app -ArgumentList '--media-check' -PassThru -WindowStyle Hidden
+    if (-not $media.WaitForExit(30000) -or $media.ExitCode -ne 0) { throw "Media tests failed: $root" }
+    Get-Content (Join-Path $env:LUMA_DATA 'media-test-results.txt')
+    Set-Content -LiteralPath (Join-Path $PSScriptRoot 'analysis\luma-latest-verification.txt') -Value $root
+    Write-Output "Verification artifacts: $root"
+} finally {
+    if ($fixture -and -not $fixture.HasExited) { Stop-Process -Id $fixture.Id }
+    $env:LUMA_DATA = $previousData
+    Pop-Location
+}

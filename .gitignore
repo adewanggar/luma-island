@@ -1,0 +1,21 @@
+src/**/bin/
+src/**/obj/
+tools/
+dist/
+analysis/sandbox-*/
+analysis/rebuilt-*/
+
+/target/
+/analysis/wpf-prototype/
+/analysis/luma-*/
+/analysis/legacy-releases/
+
+# Local reference binaries and generated research/runtime artifacts.
+/NusaSetup.exe
+/original/
+/analysis/*
+!/analysis/REVERSE_ENGINEERING.md
+!/analysis/LUMA_NATIVE.md
+!/analysis/native_ui_probe.py
+!/analysis/probe_motion.py
+!/analysis/benchmark_native.py

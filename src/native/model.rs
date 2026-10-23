@@ -1,0 +1,359 @@
+use chrono::{DateTime, Local, Timelike};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct Todo {
+    pub id: String,
+    pub title: String,
+    pub created: DateTime<Local>,
+    pub done_at: Option<DateTime<Local>>,
+    pub due: Option<DateTime<Local>>,
+    pub reminded: bool,
+}
+impl Default for Todo {
+    fn default() -> Self {
+        let now = Local::now();
+        Self {
+            id: format!("{}", now.timestamp_nanos_opt().unwrap_or(0)),
+            title: String::new(),
+            created: now,
+            done_at: None,
+            due: None,
+            reminded: false,
+        }
+    }
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct WaterEntry {
+    pub at: DateTime<Local>,
+    pub ml: u32,
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct State {
+    pub mascot: bool,
+    pub minimal: bool,
+    pub bottle_ml: u32,
+    pub goal_ml: u32,
+    pub start_hour: u32,
+    pub end_hour: u32,
+    pub water_reminders: bool,
+    pub next_water: DateTime<Local>,
+    pub water: Vec<WaterEntry>,
+    pub todos: Vec<Todo>,
+    pub shelf: Vec<String>,
+}
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            mascot: true,
+            minimal: false,
+            bottle_ml: 500,
+            goal_ml: 2000,
+            start_hour: 8,
+            end_hour: 17,
+            water_reminders: true,
+            next_water: Local::now() + chrono::Duration::minutes(60),
+            water: Vec::new(),
+            todos: Vec::new(),
+            shelf: Vec::new(),
+        }
+    }
+}
+impl State {
+    pub fn normalize(&mut self) {
+        self.bottle_ml = self.bottle_ml.clamp(100, 2000);
+        self.goal_ml = self.goal_ml.clamp(500, 6000);
+        self.start_hour = self.start_hour.min(23);
+        self.end_hour = self.end_hour.clamp(self.start_hour + 1, 24);
+    }
+    pub fn water_today(&self) -> u32 {
+        let today = Local::now().date_naive();
+        self.water
+            .iter()
+            .filter(|x| x.at.date_naive() == today)
+            .map(|x| x.ml)
+            .sum()
+    }
+    pub fn drink(&mut self) {
+        self.water.push(WaterEntry {
+            at: Local::now(),
+            ml: self.bottle_ml,
+        });
+        self.schedule_water();
+    }
+    pub fn schedule_water(&mut self) {
+        let minutes = ((self.end_hour - self.start_hour) as f64 * 60.0
+            / (self.goal_ml as f64 / self.bottle_ml as f64))
+            .max(15.0);
+        self.next_water = Local::now() + chrono::Duration::minutes(minutes as i64);
+    }
+    pub fn hourly_water(&self) -> [u32; 24] {
+        let mut out = [0; 24];
+        let today = Local::now().date_naive();
+        for e in &self.water {
+            if e.at.date_naive() == today {
+                out[e.at.hour() as usize] += e.ml;
+            }
+        }
+        out
+    }
+}
+pub struct Store {
+    pub root: PathBuf,
+}
+impl Store {
+    pub fn new() -> Self {
+        Self {
+            root: std::env::var_os("LUMA_DATA")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| {
+                    PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("Luma")
+                }),
+        }
+    }
+    pub fn load(&self) -> State {
+        let path = self.root.join("state.json");
+        let legacy = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default())
+            .join("NusaRebuilt/state.json");
+        let selected =
+            if !path.exists() && std::env::var_os("LUMA_DATA").is_none() && legacy.exists() {
+                legacy
+            } else {
+                path
+            };
+        let mut state = fs::read(selected)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<State>(&b).ok())
+            .unwrap_or_default();
+        state.normalize();
+        state
+    }
+    pub fn save(&self, state: &State) -> Result<(), String> {
+        fs::create_dir_all(&self.root).map_err(|e| e.to_string())?;
+        let temp = self.root.join("state.json.tmp");
+        fs::write(
+            &temp,
+            serde_json::to_vec_pretty(state).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        unsafe {
+            let src = crate::wide(temp.as_os_str());
+            let dst = crate::wide(self.root.join("state.json").as_os_str());
+            if windows_sys::Win32::Storage::FileSystem::MoveFileExW(
+                src.as_ptr(),
+                dst.as_ptr(),
+                windows_sys::Win32::Storage::FileSystem::MOVEFILE_REPLACE_EXISTING
+                    | windows_sys::Win32::Storage::FileSystem::MOVEFILE_WRITE_THROUGH,
+            ) == 0
+            {
+                return Err(std::io::Error::last_os_error().to_string());
+            }
+        }
+        Ok(())
+    }
+}
+pub struct FocusTimer {
+    pub mode: usize,
+    pub sessions: u32,
+    pub running: bool,
+    remaining: Duration,
+    deadline: Instant,
+}
+impl Default for FocusTimer {
+    fn default() -> Self {
+        Self {
+            mode: 0,
+            sessions: 0,
+            running: false,
+            remaining: Duration::from_secs(1500),
+            deadline: Instant::now(),
+        }
+    }
+}
+impl FocusTimer {
+    pub fn duration(&self) -> u64 {
+        [1500, 300, 900][self.mode]
+    }
+    pub fn label(&self) -> &'static str {
+        ["Focus time", "Short break", "Long break"][self.mode]
+    }
+    pub fn seconds(&self) -> u64 {
+        if self.running {
+            self.deadline
+                .saturating_duration_since(Instant::now())
+                .as_secs_f64()
+                .ceil() as u64
+        } else {
+            self.remaining.as_secs()
+        }
+    }
+    pub fn set_mode(&mut self, mode: usize) {
+        self.mode = mode.min(2);
+        self.running = false;
+        self.remaining = Duration::from_secs(self.duration());
+    }
+    pub fn toggle(&mut self) {
+        if self.running {
+            self.remaining = self.deadline.saturating_duration_since(Instant::now());
+            self.running = false;
+        } else {
+            self.deadline = Instant::now() + self.remaining;
+            self.running = true;
+        }
+    }
+    pub fn tick(&mut self) -> bool {
+        if !self.running || Instant::now() < self.deadline {
+            return false;
+        }
+        if self.mode == 0 {
+            self.sessions += 1;
+            self.set_mode(if self.sessions % 4 == 0 { 2 } else { 1 });
+        } else {
+            self.set_mode(0);
+        }
+        true
+    }
+}
+#[derive(Clone, Default, Serialize)]
+pub struct Lyric {
+    pub millis: u64,
+    pub text: String,
+}
+pub fn parse_lrc(text: &str) -> Vec<Lyric> {
+    let offset = text
+        .lines()
+        .find_map(|s| {
+            s.strip_prefix("[offset:")
+                .and_then(|x| x.trim_end_matches(']').parse::<i64>().ok())
+        })
+        .unwrap_or(0);
+    let mut result = Vec::new();
+    for line in text.lines() {
+        let mut rest = line;
+        let mut stamps = Vec::new();
+        while let Some(after) = rest.strip_prefix('[') {
+            let Some(end) = after.find(']') else { break };
+            let stamp = &after[..end];
+            if let Some((m, s)) = stamp.split_once(':') {
+                if let (Ok(m), Ok(s)) = (m.parse::<u64>(), s.parse::<f64>()) {
+                    if s.is_finite() && s >= 0.0 {
+                        stamps.push(((m as f64 * 60.0 + s) * 1000.0) as i64);
+                    }
+                }
+            }
+            rest = &after[end + 1..];
+        }
+        for stamp in stamps {
+            result.push(Lyric {
+                millis: (stamp + offset).max(0) as u64,
+                text: rest.trim().to_string(),
+            });
+        }
+    }
+    result.sort_by_key(|x| x.millis);
+    result
+}
+pub fn easing(t: f32) -> f32 {
+    1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(5)
+}
+pub fn format_time(seconds: u64) -> String {
+    format!("{:02}:{:02}", seconds / 60, seconds % 60)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn focus_defaults() {
+        let t = FocusTimer::default();
+        assert_eq!(t.seconds(), 1500);
+        assert_eq!(t.duration(), 1500);
+    }
+    #[test]
+    fn timer_pause() {
+        let mut t = FocusTimer::default();
+        t.toggle();
+        t.toggle();
+        assert!(!t.running);
+        assert!(t.seconds() >= 1499);
+    }
+    #[test]
+    fn four_sessions() {
+        let mut t = FocusTimer::default();
+        for _ in 0..4 {
+            t.set_mode(0);
+            t.toggle();
+            t.deadline = Instant::now() - Duration::from_millis(1);
+            assert!(t.tick());
+        }
+        assert_eq!(t.mode, 2);
+        assert_eq!(t.duration(), 900);
+    }
+    #[test]
+    fn breaks() {
+        let mut t = FocusTimer::default();
+        t.set_mode(1);
+        t.toggle();
+        t.deadline = Instant::now() - Duration::from_millis(1);
+        assert!(t.tick());
+        assert_eq!(t.mode, 0);
+    }
+    #[test]
+    fn water_day_boundary() {
+        let mut s = State::default();
+        s.water.push(WaterEntry {
+            at: Local::now() - chrono::Duration::days(1),
+            ml: 500,
+        });
+        s.drink();
+        assert_eq!(s.water_today(), 500);
+    }
+    #[test]
+    fn data_roundtrip() {
+        let mut s = State::default();
+        s.todos.push(Todo {
+            title: "Test".into(),
+            ..Default::default()
+        });
+        let b = serde_json::to_vec(&s).unwrap();
+        let x: State = serde_json::from_slice(&b).unwrap();
+        assert_eq!(x.todos[0].title, "Test");
+    }
+    #[test]
+    fn lrc_repeated_and_offset() {
+        let r = parse_lrc("[offset:100]\n[00:01.50][00:10.00]hello\n[00:03]world");
+        assert_eq!(r.len(), 3);
+        assert_eq!(r[0].millis, 1600);
+        assert_eq!(r[2].text, "hello");
+    }
+    #[test]
+    fn animation_easing() {
+        assert_eq!(easing(0.0), 0.0);
+        assert_eq!(easing(1.0), 1.0);
+        assert!(easing(0.5) > 0.9);
+        for n in 1..100 {
+            assert!(easing(n as f32 / 100.0) >= easing((n - 1) as f32 / 100.0));
+        }
+    }
+    #[test]
+    fn validation() {
+        let mut s = State::default();
+        s.bottle_ml = 0;
+        s.goal_ml = u32::MAX;
+        s.start_hour = 30;
+        s.end_hour = 0;
+        s.normalize();
+        assert_eq!(
+            (s.bottle_ml, s.goal_ml, s.start_hour, s.end_hour),
+            (100, 6000, 23, 24)
+        );
+    }
+}

@@ -1,0 +1,1261 @@
+#![cfg_attr(not(test), windows_subsystem = "windows")]
+#![allow(non_snake_case)]
+mod diagnostics;
+mod dialogs;
+mod dropfiles;
+mod graphics;
+mod media;
+mod model;
+mod motion;
+mod todo;
+mod ui;
+use chrono::{Local, Timelike};
+use graphics::*;
+use media::*;
+use model::*;
+use std::{
+    cell::RefCell,
+    ffi::OsStr,
+    os::windows::ffi::OsStrExt,
+    path::PathBuf,
+    ptr::{null, null_mut},
+    time::{Duration, Instant},
+};
+use windows_sys::Win32::{
+    Foundation::*,
+    Graphics::Gdi::*,
+    System::{LibraryLoader::*, Power::*, Registry::*, SystemInformation::*, Threading::*},
+    UI::{HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
+};
+const WM_MOUSELEAVE: u32 = 0x02a3;
+#[link(name = "user32")]
+extern "system" {
+    fn MessageBeep(kind: u32) -> i32;
+}
+pub const WM_MEDIA: u32 = WM_APP + 1;
+const WM_TRAY: u32 = WM_APP + 2;
+pub const WM_DROP_LIST: u32 = WM_APP + 3;
+const WM_NETWORK: u32 = WM_APP + 4;
+const BRIGHTNESS_GUID: windows_sys::core::GUID =
+    windows_sys::core::GUID::from_u128(0x8ffee2c6_2d01_46be_adb9_398addc5b4ff);
+#[link(name = "iphlpapi")]
+extern "system" {
+    fn NotifyIpInterfaceChange(
+        family: u16,
+        callback: Option<
+            unsafe extern "system" fn(*mut std::ffi::c_void, *mut std::ffi::c_void, i32),
+        >,
+        context: *mut std::ffi::c_void,
+        initial: u8,
+        handle: *mut HANDLE,
+    ) -> u32;
+    fn CancelMibChangeNotify2(handle: HANDLE) -> u32;
+}
+unsafe extern "system" fn network_changed(
+    context: *mut std::ffi::c_void,
+    _: *mut std::ffi::c_void,
+    _: i32,
+) {
+    PostMessageW(context, WM_NETWORK, 0, 0);
+}
+thread_local! {pub static APP:RefCell<Option<App>>=const{RefCell::new(None)};}
+pub fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
+    s.as_ref().encode_wide().chain(Some(0)).collect()
+}
+pub fn log(message: &str) {
+    let root = Store::new().root;
+    std::fs::create_dir_all(&root).ok();
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(root.join("error.log"))
+    {
+        writeln!(f, "{message}").ok();
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Action {
+    Page(i32),
+    Dot(usize),
+    MediaPlay,
+    MediaPrevious,
+    MediaNext,
+    Seek,
+    ToggleLyrics,
+    Lyric(usize),
+    FocusToggle,
+    FocusReset,
+    FocusShort,
+    FocusWork,
+    Drink,
+    WaterSettings,
+    WaterToggle,
+    WaterView,
+    TodoAdd,
+    TodoEdit(usize),
+    TodoToggle(usize),
+    TodoDelete(usize),
+    TodoField(usize),
+    TodoSave,
+    TodoCancel,
+    ShelfAdd,
+    ShelfOpen(usize),
+    ShelfRemove(usize),
+    ShelfClear,
+    Snooze,
+    Menu,
+}
+#[derive(Clone, Copy)]
+pub struct Hit {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub action: Action,
+}
+impl Hit {
+    fn contains(&self, x: f32, y: f32) -> bool {
+        x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
+    }
+}
+pub struct Transition {
+    pub from: usize,
+    pub start: Instant,
+    pub direction: f32,
+}
+pub struct Peek {
+    pub title: String,
+    pub subtitle: String,
+    pub color: u32,
+    pub until: Instant,
+    pub water: bool,
+}
+pub struct App {
+    pub hwnd: HWND,
+    pub scale: f32,
+    pub left: i32,
+    pub state: State,
+    pub store: Store,
+    pub focus: FocusTimer,
+    pub media: MediaState,
+    pub worker: Option<MediaWorker>,
+    pub renderer: Option<Renderer>,
+    pub hits: Vec<Hit>,
+    pub page: usize,
+    pub expanded: bool,
+    pub lyrics: bool,
+    pub water_view: bool,
+    pub transition: Option<Transition>,
+    pub queued: Option<(usize, i32)>,
+    pub peek: Option<Peek>,
+    pub shelf_scroll: usize,
+    pub todo_scroll: usize,
+    pub todo_editor: Option<todo::InlineEditor>,
+    pub lyric_scroll: i32,
+    pub hover: bool,
+    pub mouse_down: Option<(f32, f32, Option<Action>)>,
+    pub drag_started: bool,
+    pub closing: Option<Instant>,
+    pub open_anim: Option<motion::ShapeMotion>,
+    pub frame_clock: motion::FrameClock,
+    pub window_width: f32,
+    pub window_height: f32,
+    pub last_minute: u32,
+    pub dialog: HWND,
+    pub preview: bool,
+    pub current_art: usize,
+    pub tray_icon: HICON,
+    pub fullscreen: bool,
+    pub last_power: (u8, u8),
+    pub last_caps: bool,
+    pub last_language: usize,
+    pub volume: Option<windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume>,
+    pub last_volume: Option<i32>,
+    pub last_wheel: Instant,
+}
+impl App {
+    pub unsafe fn new(hwnd: HWND, scale: f32, preview: bool) -> Result<Self, String> {
+        let store = Store::new();
+        let state = store.load();
+        let width = (640.0 * scale).round() as i32;
+        let height = (300.0 * scale).round() as i32;
+        let left = (GetSystemMetrics(SM_CXSCREEN) - width) / 2;
+        let renderer = Renderer::new(width, height, scale)?;
+        let mut power: SYSTEM_POWER_STATUS = std::mem::zeroed();
+        GetSystemPowerStatus(&mut power);
+        let volume = audio_endpoint();
+        let last_volume = audio_volume(&volume);
+        Ok(Self {
+            hwnd,
+            scale,
+            left,
+            state,
+            store,
+            focus: FocusTimer::default(),
+            media: MediaState::default(),
+            worker: None,
+            renderer: Some(renderer),
+            hits: Vec::new(),
+            page: 0,
+            expanded: false,
+            lyrics: false,
+            water_view: false,
+            transition: None,
+            queued: None,
+            peek: None,
+            shelf_scroll: 0,
+            todo_scroll: 0,
+            todo_editor: None,
+            lyric_scroll: 0,
+            hover: false,
+            mouse_down: None,
+            drag_started: false,
+            closing: None,
+            open_anim: None,
+            frame_clock: motion::FrameClock::new()?,
+            window_width: 150.0,
+            window_height: 30.0,
+            last_minute: Local::now().minute(),
+            dialog: null_mut(),
+            preview,
+            current_art: 0,
+            tray_icon: null_mut(),
+            fullscreen: false,
+            last_power: (power.ACLineStatus, power.BatteryLifePercent),
+            last_caps: GetKeyState(VK_CAPITAL as i32) & 1 != 0,
+            last_language: GetKeyboardLayout(0) as usize,
+            volume,
+            last_volume,
+            last_wheel: Instant::now() - Duration::from_secs(1),
+        })
+    }
+    pub unsafe fn save(&self) {
+        if let Err(e) = self.store.save(&self.state) {
+            log(&e);
+        }
+    }
+    pub unsafe fn draw(&mut self) {
+        if let Some(mut renderer) = self.renderer.take() {
+            ui::draw(self, &mut renderer);
+            renderer.present(self.hwnd, self.left);
+            self.renderer = Some(renderer);
+        }
+    }
+    pub unsafe fn animate(&self) {
+        self.frame_clock.start();
+    }
+    pub unsafe fn open(&mut self) {
+        self.closing = None;
+        if !self.expanded || self.open_anim.is_some_and(|m| m.closing) {
+            let from = self
+                .open_anim
+                .as_ref()
+                .map(|m| m.size())
+                .unwrap_or((self.window_width, self.window_height));
+            self.expanded = true;
+            self.peek = None;
+            self.open_anim = Some(motion::ShapeMotion {
+                start: Instant::now(),
+                duration: Duration::from_millis(380),
+                from,
+                to: (if self.lyrics { 520.0 } else { 420.0 }, 140.0),
+                closing: false,
+            });
+            self.animate();
+        }
+        self.draw();
+    }
+    pub unsafe fn collapse(&mut self) {
+        if !self.dialog.is_null() || (self.page == 4 && self.todo_editor.is_some()) {
+            return;
+        }
+        if !self.expanded || self.open_anim.is_some_and(|m| m.closing) {
+            self.closing = None;
+            return;
+        }
+        let from = self
+            .open_anim
+            .as_ref()
+            .map(|m| m.size())
+            .unwrap_or((self.window_width, self.window_height));
+        self.transition = None;
+        self.queued = None;
+        self.closing = None;
+        self.open_anim = Some(motion::ShapeMotion {
+            start: Instant::now(),
+            duration: Duration::from_millis(300),
+            from,
+            to: if self.state.minimal {
+                (112.0, 5.0)
+            } else {
+                (150.0, 30.0)
+            },
+            closing: true,
+        });
+        self.animate();
+        self.draw();
+    }
+    pub unsafe fn navigate(&mut self, target: usize, direction: i32) {
+        let target = target % 5;
+        if self.transition.is_some() {
+            self.queued = Some((target, direction));
+            return;
+        }
+        if target == self.page && self.expanded && !self.lyrics {
+            return;
+        }
+        let from = self.page;
+        let slide = self.expanded && !self.lyrics;
+        self.expanded = true;
+        self.lyrics = false;
+        self.peek = None;
+        self.page = target;
+        self.transition = if slide {
+            Some(Transition {
+                from,
+                start: Instant::now(),
+                direction: direction.signum() as f32,
+            })
+        } else {
+            None
+        };
+        if self.transition.is_some() {
+            self.animate();
+        }
+        if self.todo_editor.is_some() {
+            if self.page == 4 {
+                SetTimer(self.hwnd, 3, 500, None);
+            } else {
+                KillTimer(self.hwnd, 3);
+            }
+        }
+        self.draw();
+    }
+    pub unsafe fn step_page(&mut self, delta: i32) {
+        let base = self.queued.map(|x| x.0).unwrap_or(self.page) as i32;
+        self.navigate((base + delta).rem_euclid(5) as usize, delta);
+    }
+    pub unsafe fn show_peek(
+        &mut self,
+        title: impl Into<String>,
+        subtitle: impl Into<String>,
+        color: u32,
+        water: bool,
+    ) {
+        if !self.dialog.is_null() || (self.page == 4 && self.todo_editor.is_some()) {
+            return;
+        }
+        self.peek = Some(Peek {
+            title: title.into(),
+            subtitle: subtitle.into(),
+            color,
+            water,
+            until: Instant::now() + Duration::from_secs(if water { 12 } else { 5 }),
+        });
+        self.expanded = false;
+        self.transition = None;
+        self.queued = None;
+        self.open_anim = None;
+        self.draw();
+    }
+    pub unsafe fn hit(&self, x: f32, y: f32) -> Option<Action> {
+        self.hits
+            .iter()
+            .rev()
+            .find(|h| h.contains(x, y))
+            .map(|h| h.action)
+    }
+    pub unsafe fn action(&mut self, action: Action, x: f32) {
+        match action {
+            Action::Page(delta) => self.step_page(delta),
+            Action::Dot(target) => {
+                let forward = (target + 5 - self.page) % 5;
+                self.navigate(target, if forward <= 2 { 1 } else { -1 });
+            }
+            Action::MediaPlay => self.send(Command::Toggle),
+            Action::MediaPrevious => self.send(Command::Previous),
+            Action::MediaNext => self.send(Command::Next),
+            Action::Seek => {
+                let left = (640.0 - self.window_width) / 2.0;
+                let value = ((x - left - 96.0) / 226.0).clamp(0.0, 1.0);
+                self.send(Command::Seek((self.media.duration as f32 * value) as u64));
+            }
+            Action::ToggleLyrics => {
+                self.lyrics = !self.lyrics;
+                self.expanded = true;
+                self.lyric_scroll = 0;
+                self.transition = None;
+                if self.lyrics {
+                    self.send(Command::Lyrics);
+                }
+                self.draw();
+            }
+            Action::Lyric(i) => {
+                if let Some(l) = self.media.lyrics.get(i) {
+                    self.send(Command::Seek(l.millis));
+                }
+            }
+            Action::FocusToggle => {
+                self.focus.toggle();
+                self.draw();
+            }
+            Action::FocusReset => {
+                self.focus.set_mode(self.focus.mode);
+                self.draw();
+            }
+            Action::FocusShort => {
+                self.focus
+                    .set_mode(if self.focus.mode == 1 { 2 } else { 1 });
+                self.draw();
+            }
+            Action::FocusWork => {
+                self.focus.set_mode(0);
+                self.draw();
+            }
+            Action::Drink => {
+                self.state.drink();
+                self.save();
+                self.peek = None;
+                self.expanded = true;
+                self.page = 2;
+                self.draw();
+            }
+            Action::WaterToggle => {
+                self.state.water_reminders = !self.state.water_reminders;
+                self.save();
+                self.draw();
+            }
+            Action::WaterView => {
+                self.water_view = !self.water_view;
+                self.draw();
+            }
+            Action::WaterSettings => dialogs::water(self),
+            Action::TodoAdd => todo::begin(self, None),
+            Action::TodoEdit(i) => todo::begin(self, Some(i)),
+            Action::TodoField(field) => todo::focus(self, field, x),
+            Action::TodoSave => todo::save(self),
+            Action::TodoCancel => todo::cancel(self),
+            Action::TodoToggle(i) => {
+                if let Some(t) = self.state.todos.get_mut(i) {
+                    t.done_at = if t.done_at.is_some() {
+                        None
+                    } else {
+                        Some(Local::now())
+                    };
+                    self.save();
+                    self.draw();
+                }
+            }
+            Action::TodoDelete(i) => {
+                self.todo_editor = None;
+                KillTimer(self.hwnd, 3);
+                if i < self.state.todos.len() {
+                    self.state.todos.remove(i);
+                    self.save();
+                    self.draw();
+                }
+            }
+            Action::ShelfClear => {
+                self.state.shelf.clear();
+                self.shelf_scroll = 0;
+                self.save();
+                self.draw();
+            }
+            Action::ShelfAdd => dialogs::choose_files(self),
+            Action::ShelfOpen(i) => {
+                if let Some(path) = self.state.shelf.get(i) {
+                    ShellExecuteW(
+                        self.hwnd,
+                        wide("open").as_ptr(),
+                        wide(path).as_ptr(),
+                        null(),
+                        null(),
+                        SW_SHOWNORMAL,
+                    );
+                }
+            }
+            Action::ShelfRemove(i) => {
+                if i < self.state.shelf.len() {
+                    self.state.shelf.remove(i);
+                    self.save();
+                    self.draw();
+                }
+            }
+            Action::Snooze => {
+                self.state.next_water = Local::now() + chrono::Duration::minutes(10);
+                self.save();
+                self.peek = None;
+                self.collapse();
+            }
+            Action::Menu => self.menu(),
+        }
+    }
+    pub fn send(&self, command: Command) {
+        if let Some(worker) = &self.worker {
+            let _ = worker.tx.send(command);
+        }
+    }
+    pub unsafe fn add_files(&mut self, files: Vec<String>) {
+        for path in files {
+            if PathBuf::from(&path).exists()
+                && !self
+                    .state
+                    .shelf
+                    .iter()
+                    .any(|x| x.eq_ignore_ascii_case(&path))
+            {
+                self.state.shelf.push(path);
+            }
+        }
+        self.page = 3;
+        self.expanded = true;
+        self.peek = None;
+        self.save();
+        self.draw();
+    }
+    pub unsafe fn tick(&mut self) {
+        let now = Local::now();
+        let mut redraw = false;
+        if self
+            .peek
+            .as_ref()
+            .is_some_and(|p| Instant::now() >= p.until)
+        {
+            self.peek = None;
+            self.draw();
+        }
+        if self.focus.tick() {
+            MessageBeep(MB_OK);
+            self.show_peek(
+                if self.focus.mode == 0 {
+                    "Focus Time!"
+                } else {
+                    "Break Time!"
+                },
+                self.focus.label(),
+                RED,
+                false,
+            );
+        }
+        if self.dialog.is_null() && !(self.page == 4 && self.todo_editor.is_some()) {
+            if let Some(i) =
+                self.state.todos.iter().position(|t| {
+                    t.done_at.is_none() && !t.reminded && t.due.is_some_and(|d| d <= now)
+                })
+            {
+                let title = self.state.todos[i].title.clone();
+                self.state.todos[i].reminded = true;
+                self.save();
+                self.show_peek("Task Time!", title, MINT, false);
+            } else if self.peek.is_none()
+                && self.state.water_reminders
+                && now.hour() >= self.state.start_hour
+                && now.hour() < self.state.end_hour
+                && now >= self.state.next_water
+                && self.state.water_today() < self.state.goal_ml
+            {
+                self.state.schedule_water();
+                self.save();
+                self.show_peek(
+                    "Time to Drink",
+                    format!("Stay hydrated! · {} ml", self.state.bottle_ml),
+                    BLUE,
+                    true,
+                );
+            }
+        }
+        if now.minute() != self.last_minute {
+            self.last_minute = now.minute();
+            redraw = true;
+        }
+        let mut p: SYSTEM_POWER_STATUS = std::mem::zeroed();
+        if GetSystemPowerStatus(&mut p) != 0 {
+            if p.ACLineStatus != self.last_power.0 {
+                self.show_peek(
+                    if p.ACLineStatus == 1 {
+                        "Charging"
+                    } else {
+                        "Charger unplugged"
+                    },
+                    format!("{}% battery", p.BatteryLifePercent),
+                    MINT,
+                    false,
+                );
+            } else if p.BatteryLifePercent != self.last_power.1 && p.BatteryLifePercent <= 20 {
+                self.show_peek(
+                    "Low battery",
+                    format!("{}% remaining", p.BatteryLifePercent),
+                    RED,
+                    false,
+                );
+            }
+            self.last_power = (p.ACLineStatus, p.BatteryLifePercent);
+        }
+        let caps = GetKeyState(VK_CAPITAL as i32) & 1 != 0;
+        if caps != self.last_caps {
+            self.last_caps = caps;
+            self.show_peek("Caps Lock", if caps { "On" } else { "Off" }, WHITE, false);
+        }
+        let language =
+            GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), null_mut())) as usize;
+        if language != self.last_language {
+            self.last_language = language;
+            self.show_peek(
+                "Keyboard language",
+                format!("{:04X}", language & 0xffff),
+                WHITE,
+                false,
+            );
+        }
+        let volume = audio_volume(&self.volume);
+        if volume.is_some() && self.last_volume.is_some() && volume != self.last_volume {
+            self.show_peek("Volume", format!("{}%", volume.unwrap_or(0)), WHITE, false);
+        }
+        self.last_volume = volume;
+        let fullscreen = is_fullscreen(self.hwnd);
+        if fullscreen != self.fullscreen {
+            self.fullscreen = fullscreen;
+            ShowWindow(
+                self.hwnd,
+                if fullscreen {
+                    SW_HIDE
+                } else {
+                    SW_SHOWNOACTIVATE
+                },
+            );
+        }
+        if self.expanded && (self.page == 0 || self.page == 1 || self.lyrics) {
+            redraw = true;
+        }
+        if redraw {
+            self.draw();
+        }
+    }
+    pub unsafe fn animation_tick(&mut self) {
+        if !self.dialog.is_null() || (self.page == 4 && self.todo_editor.is_some()) {
+            self.closing = None;
+        }
+        if self
+            .closing
+            .is_some_and(|t| t.elapsed() >= motion::LEAVE_DELAY)
+            && !self.hover
+        {
+            self.collapse();
+        }
+        let mut active = false;
+        if let Some(motion) = self.open_anim {
+            if motion.start.elapsed() < motion.duration {
+                active = true;
+            } else {
+                self.open_anim = None;
+                if motion.closing {
+                    self.expanded = false;
+                    self.lyrics = false;
+                }
+            }
+        }
+        if let Some(t) = &self.transition {
+            if t.start.elapsed() < Duration::from_millis(340) {
+                active = true;
+            } else {
+                self.transition = None;
+                if let Some((target, direction)) = self.queued.take() {
+                    self.navigate(target, direction);
+                    active = self.transition.is_some();
+                }
+            }
+        }
+        self.draw();
+        if !active && self.closing.is_none() {
+            self.frame_clock.stop();
+        }
+    }
+    pub unsafe fn menu(&mut self) {
+        self.closing = None;
+        let menu = CreatePopupMenu();
+        AppendMenuW(
+            menu,
+            MF_STRING | if startup() { MF_CHECKED } else { 0 },
+            100,
+            wide("Start with Windows").as_ptr(),
+        );
+        AppendMenuW(
+            menu,
+            MF_STRING | if self.state.mascot { MF_CHECKED } else { 0 },
+            101,
+            wide("Luma Mascot").as_ptr(),
+        );
+        AppendMenuW(
+            menu,
+            MF_STRING | if self.state.minimal { MF_CHECKED } else { 0 },
+            102,
+            wide("Minimal notch").as_ptr(),
+        );
+        AppendMenuW(menu, MF_SEPARATOR, 0, null());
+        AppendMenuW(menu, MF_STRING, 103, wide("About Luma").as_ptr());
+        AppendMenuW(menu, MF_STRING, 104, wide("Exit").as_ptr());
+        let mut p: POINT = std::mem::zeroed();
+        GetCursorPos(&mut p);
+        SetForegroundWindow(self.hwnd);
+        let selected = TrackPopupMenu(
+            menu,
+            TPM_RETURNCMD | TPM_RIGHTBUTTON,
+            p.x,
+            p.y,
+            0,
+            self.hwnd,
+            null(),
+        );
+        DestroyMenu(menu);
+        match selected {
+            100 => set_startup(!startup()),
+            101 => {
+                self.state.mascot = !self.state.mascot;
+                self.save();
+                self.draw();
+            }
+            102 => {
+                self.state.minimal = !self.state.minimal;
+                self.save();
+                self.draw();
+            }
+            103 => {
+                MessageBoxW(self.hwnd,wide("Luma 1.1.1\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
+            }
+            104 => {
+                PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
+            }
+            _ => {}
+        }
+    }
+    pub unsafe fn tray(&mut self, add: bool) {
+        let mut n: NOTIFYICONDATAW = std::mem::zeroed();
+        n.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+        n.hWnd = self.hwnd;
+        n.uID = 1;
+        n.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+        n.uCallbackMessage = WM_TRAY;
+        if self.tray_icon.is_null() {
+            self.tray_icon = LoadImageW(
+                GetModuleHandleW(null()),
+                1usize as _,
+                IMAGE_ICON,
+                32,
+                32,
+                LR_DEFAULTCOLOR,
+            ) as _;
+        }
+        n.hIcon = self.tray_icon;
+        let tip = wide("Luma");
+        n.szTip[..tip.len()].copy_from_slice(&tip);
+        Shell_NotifyIconW(if add { NIM_ADD } else { NIM_DELETE }, &n);
+    }
+}
+unsafe fn audio_endpoint() -> Option<windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume>
+{
+    use windows::Win32::{Media::Audio::*, System::Com::*};
+    let e: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+    e.GetDefaultAudioEndpoint(eRender, eMultimedia)
+        .ok()?
+        .Activate(CLSCTX_ALL, None)
+        .ok()
+}
+unsafe fn audio_volume(
+    volume: &Option<windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume>,
+) -> Option<i32> {
+    let v = volume.as_ref()?;
+    if v.GetMute().ok()?.as_bool() {
+        Some(0)
+    } else {
+        Some((v.GetMasterVolumeLevelScalar().ok()? * 100.0).round() as i32)
+    }
+}
+unsafe fn is_fullscreen(own: HWND) -> bool {
+    let h = GetForegroundWindow();
+    if h.is_null() || h == own {
+        return false;
+    }
+    let mut name = [0u16; 128];
+    GetClassNameW(h, name.as_mut_ptr(), 128);
+    let name = String::from_utf16_lossy(&name[..name.iter().position(|x| *x == 0).unwrap_or(128)]);
+    if ["Progman", "WorkerW", "Shell_TrayWnd"].contains(&name.as_str()) {
+        return false;
+    }
+    let mut r: RECT = std::mem::zeroed();
+    GetClientRect(h, &mut r);
+    let mut p = POINT { x: 0, y: 0 };
+    ClientToScreen(h, &mut p);
+    let monitor = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
+    let mut info: MONITORINFO = std::mem::zeroed();
+    info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+    GetMonitorInfoW(monitor, &mut info);
+    p.x <= info.rcMonitor.left
+        && p.y <= info.rcMonitor.top
+        && p.x + r.right >= info.rcMonitor.right
+        && p.y + r.bottom >= info.rcMonitor.bottom
+}
+pub unsafe fn startup() -> bool {
+    let mut size = 0;
+    RegGetValueW(
+        HKEY_CURRENT_USER,
+        wide("Software\\Microsoft\\Windows\\CurrentVersion\\Run").as_ptr(),
+        wide("Luma").as_ptr(),
+        RRF_RT_REG_SZ,
+        null_mut(),
+        null_mut(),
+        &mut size,
+    ) == ERROR_SUCCESS
+}
+pub unsafe fn set_startup(on: bool) {
+    let key = wide("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+    let value = wide("Luma");
+    if on {
+        if let Ok(exe) = std::env::current_exe() {
+            let data = wide(format!("\"{}\"", exe.display()));
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                key.as_ptr(),
+                value.as_ptr(),
+                REG_SZ,
+                data.as_ptr().cast(),
+                (data.len() * 2) as u32,
+            );
+        }
+    } else {
+        RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), value.as_ptr());
+    }
+}
+unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if msg == WM_DESTROY {
+        PostQuitMessage(0);
+        return 0;
+    }
+    if msg == WM_ERASEBKGND {
+        return 1;
+    }
+    if msg == WM_CLOSE {
+        APP.with(|a| {
+            if let Some(app) = a.borrow_mut().as_mut() {
+                app.save();
+                app.tray(false);
+            }
+        });
+        DestroyWindow(hwnd);
+        return 0;
+    }
+    let handled = matches!(
+        msg,
+        WM_TIMER
+            | WM_MOUSEMOVE
+            | WM_MOUSELEAVE
+            | WM_LBUTTONDOWN
+            | WM_LBUTTONUP
+            | WM_RBUTTONUP
+            | WM_MOUSEWHEEL
+            | WM_MOUSEHWHEEL
+            | WM_KEYDOWN
+            | WM_CHAR
+            | WM_MEDIA
+            | WM_TRAY
+            | WM_DROPFILES
+            | WM_DROP_LIST
+            | WM_NETWORK
+            | WM_POWERBROADCAST
+    );
+    if !handled {
+        return DefWindowProcW(hwnd, msg, w, l);
+    }
+    APP.with(|cell| {
+        let Ok(mut guard) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(a) = guard.as_mut() else { return };
+        let x = (l as u16 as i16) as f32 / a.scale;
+        let y = ((l as u32 >> 16) as u16 as i16) as f32 / a.scale;
+        match msg {
+            WM_TIMER => {
+                if w == 3 {
+                    if a.page == 4 && a.todo_editor.is_some() {
+                        a.draw();
+                    } else {
+                        KillTimer(a.hwnd, 3);
+                    }
+                } else if w == 2 {
+                    a.animation_tick()
+                } else {
+                    a.tick()
+                }
+            }
+            WM_MOUSEMOVE => {
+                if !a.hover {
+                    a.frame_clock.record(
+                        Duration::ZERO,
+                        (a.window_width, a.window_height),
+                        "enter",
+                    );
+                    let mut track = TRACKMOUSEEVENT {
+                        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: hwnd,
+                        dwHoverTime: 0,
+                    };
+                    TrackMouseEvent(&mut track);
+                    a.hover = true;
+                    a.open();
+                }
+                if let Some((sx, sy, action)) = a.mouse_down {
+                    if GetKeyState(VK_LBUTTON as i32) < 0 {
+                        let dx = x - sx;
+                        let dy = y - sy;
+                        if let Some(Action::ShelfOpen(i)) = action {
+                            if dx.abs() + dy.abs() > 8.0 && !a.drag_started {
+                                a.drag_started = true;
+                                if let Some(path) = a.state.shelf.get(i) {
+                                    dropfiles::drag_file(path);
+                                }
+                                a.mouse_down = None;
+                            }
+                        } else if action.is_none() && dx.abs() > 42.0 && dx.abs() > dy.abs() * 1.4 {
+                            a.mouse_down = None;
+                            a.step_page(if dx < 0.0 { 1 } else { -1 });
+                        }
+                    }
+                }
+                a.closing = None;
+            }
+            WM_MOUSELEAVE => {
+                a.frame_clock
+                    .record(Duration::ZERO, (a.window_width, a.window_height), "leave");
+                a.hover = false;
+                a.closing = Some(Instant::now());
+                if a.dialog.is_null() {
+                    a.animate();
+                }
+            }
+            WM_LBUTTONDOWN => {
+                a.mouse_down = Some((x, y, a.hit(x, y)));
+                a.drag_started = false;
+                SetCapture(hwnd);
+            }
+            WM_LBUTTONUP => {
+                ReleaseCapture();
+                if let Some((sx, sy, action)) = a.mouse_down.take() {
+                    if (x - sx).abs() + (y - sy).abs() < 10.0 {
+                        if let Some(action) = action {
+                            a.action(action, x);
+                        }
+                    }
+                }
+            }
+            WM_RBUTTONUP => {
+                if let Some(Action::TodoEdit(i) | Action::TodoToggle(i)) = a.hit(x, y) {
+                    let m = CreatePopupMenu();
+                    AppendMenuW(m, MF_STRING, 1, wide("Edit task").as_ptr());
+                    AppendMenuW(m, MF_STRING, 2, wide("Delete task").as_ptr());
+                    let mut p: POINT = std::mem::zeroed();
+                    GetCursorPos(&mut p);
+                    let selected = TrackPopupMenu(m, TPM_RETURNCMD, p.x, p.y, 0, hwnd, null());
+                    DestroyMenu(m);
+                    if selected == 1 {
+                        a.action(Action::TodoEdit(i), x);
+                    } else if selected == 2 {
+                        a.action(Action::TodoDelete(i), x);
+                    }
+                } else if let Some(Action::ShelfOpen(i)) = a.hit(x, y) {
+                    a.action(Action::ShelfRemove(i), x);
+                } else {
+                    a.menu();
+                }
+            }
+            WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
+                if a.last_wheel.elapsed() > Duration::from_millis(100) && a.dialog.is_null() {
+                    a.last_wheel = Instant::now();
+                    let delta = ((w >> 16) as u16 as i16) as i32;
+                    if a.lyrics {
+                        a.lyric_scroll = (a.lyric_scroll + if delta < 0 { 1 } else { -1 }).max(0);
+                        a.draw();
+                    } else if a.page == 4 && a.expanded && a.state.todos.len() > 3 {
+                        a.todo_scroll = if delta < 0 {
+                            (a.todo_scroll + 1).min(a.state.todos.len() - 1)
+                        } else {
+                            a.todo_scroll.saturating_sub(1)
+                        };
+                        a.draw();
+                    } else if a.page == 3 && a.expanded && a.state.shelf.len() > 5 {
+                        a.shelf_scroll = if delta < 0 {
+                            (a.shelf_scroll + 1).min(a.state.shelf.len() - 1)
+                        } else {
+                            a.shelf_scroll.saturating_sub(1)
+                        };
+                        a.draw();
+                    } else {
+                        a.step_page(
+                            if (msg == WM_MOUSEHWHEEL && delta > 0)
+                                || (msg == WM_MOUSEWHEEL && delta < 0)
+                            {
+                                1
+                            } else {
+                                -1
+                            },
+                        );
+                    }
+                }
+            }
+            WM_CHAR => todo::character(a, w as u16),
+            WM_KEYDOWN => {
+                if !todo::key(a, w as u16) {
+                    match w as u16 {
+                        VK_LEFT => a.step_page(-1),
+                        VK_RIGHT => a.step_page(1),
+                        VK_ESCAPE => a.collapse(),
+                        _ => {}
+                    }
+                }
+            }
+            WM_MEDIA => {
+                let mut last = None;
+                if let Some(worker) = &a.worker {
+                    while let Ok(s) = worker.rx.try_recv() {
+                        last = Some(s);
+                    }
+                }
+                if let Some(s) = last {
+                    let ptr = s.artwork.as_ref().map(|x| x.as_ptr() as usize).unwrap_or(0);
+                    let changed = ptr != a.current_art
+                        || s.title != a.media.title
+                        || s.artist != a.media.artist
+                        || s.playing != a.media.playing
+                        || s.available != a.media.available
+                        || s.duration != a.media.duration
+                        || s.lyric_status != a.media.lyric_status
+                        || s.lyrics.len() != a.media.lyrics.len();
+                    let seeked = s.position.abs_diff(a.media.position()) > 750;
+                    if ptr != a.current_art {
+                        if let Some(renderer) = &mut a.renderer {
+                            if let Some(bytes) = &s.artwork {
+                                renderer.load_image("album", bytes);
+                            } else {
+                                renderer.remove_image("album");
+                            }
+                        }
+                        a.current_art = ptr;
+                    }
+                    a.media = s;
+                    if changed || (a.expanded && (a.page == 0 || a.lyrics) && seeked) {
+                        a.draw();
+                    }
+                }
+            }
+            WM_TRAY => {
+                if l as u32 == WM_LBUTTONUP || l as u32 == WM_RBUTTONUP {
+                    a.menu();
+                }
+            }
+            WM_DROPFILES => {
+                let drop = w as HDROP;
+                let count = DragQueryFileW(drop, u32::MAX, null_mut(), 0);
+                let mut files = Vec::new();
+                for i in 0..count {
+                    let n = DragQueryFileW(drop, i, null_mut(), 0);
+                    let mut path = vec![0u16; n as usize + 1];
+                    DragQueryFileW(drop, i, path.as_mut_ptr(), n + 1);
+                    files.push(String::from_utf16_lossy(&path[..n as usize]));
+                }
+                DragFinish(drop);
+                a.add_files(files);
+            }
+            WM_DROP_LIST => {
+                let files = dropfiles::take_pending();
+                a.add_files(files);
+            }
+            WM_NETWORK => {
+                use windows::Networking::Connectivity::*;
+                let profile = NetworkInformation::GetInternetConnectionProfile().ok();
+                let status = profile.and_then(|p| p.GetNetworkConnectivityLevel().ok());
+                a.show_peek(
+                    "Network",
+                    if status == Some(NetworkConnectivityLevel::InternetAccess) {
+                        "Connected"
+                    } else if status.is_none() {
+                        "Disconnected"
+                    } else {
+                        "No internet access"
+                    },
+                    MINT,
+                    false,
+                );
+            }
+            WM_POWERBROADCAST => {
+                if w == PBT_POWERSETTINGCHANGE as usize
+                    && !((l as *const POWERBROADCAST_SETTING).is_null())
+                {
+                    let setting = &*(l as *const POWERBROADCAST_SETTING);
+                    if setting.PowerSetting.data1 == BRIGHTNESS_GUID.data1
+                        && setting.DataLength >= 4
+                    {
+                        let level = std::ptr::addr_of!(setting.Data)
+                            .cast::<u32>()
+                            .read_unaligned();
+                        a.show_peek("Brightness", format!("{level}%"), WHITE, false);
+                    }
+                }
+            }
+            _ => {}
+        }
+    });
+    if msg == WM_POWERBROADCAST {
+        1
+    } else {
+        0
+    }
+}
+fn main() {
+    if let Err(e) = unsafe { run() } {
+        log(&e);
+        std::process::exit(1);
+    }
+}
+unsafe fn run() -> Result<(), String> {
+    let args: Vec<String> = std::env::args().collect();
+    let _ = windows::Win32::System::Ole::OleInitialize(None);
+    if args.iter().any(|s| s == "--media-fixture") {
+        let root = Store::new().root;
+        return media::fixture(&root, 120).map_err(|e| e.to_string());
+    }
+    if args.iter().any(|s| s == "--media-check") {
+        return diagnostics::media_check();
+    }
+    let preview = args
+        .iter()
+        .any(|s| s == "--screenshots" || s == "--ui-test");
+    if preview && std::env::var_os("LUMA_DATA").is_none() {
+        std::env::set_var(
+            "LUMA_DATA",
+            std::env::current_dir()
+                .unwrap()
+                .join("analysis/luma-preview"),
+        );
+    }
+    let mutex = CreateMutexW(null(), 0, wide("Luma.SingleInstance").as_ptr());
+    if GetLastError() == ERROR_ALREADY_EXISTS {
+        if !mutex.is_null() {
+            CloseHandle(mutex);
+        }
+        return Ok(());
+    }
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    let scale = GetDpiForSystem() as f32 / 96.0;
+    let class = wide("Luma.Native.Notch");
+    let instance = GetModuleHandleW(null());
+    let wc = WNDCLASSEXW {
+        cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+        lpfnWndProc: Some(wnd_proc),
+        hInstance: instance,
+        hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+        lpszClassName: class.as_ptr(),
+        ..std::mem::zeroed()
+    };
+    RegisterClassExW(&wc);
+    let hwnd = CreateWindowExW(
+        WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+        class.as_ptr(),
+        wide("Luma").as_ptr(),
+        WS_POPUP,
+        0,
+        0,
+        (640.0 * scale) as i32,
+        (300.0 * scale) as i32,
+        null_mut(),
+        null_mut(),
+        instance,
+        null(),
+    );
+    if hwnd.is_null() {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    let mut app = App::new(hwnd, scale, preview)?;
+    app.draw();
+    if preview {
+        diagnostics::ui_check(&mut app, args.iter().any(|x| x == "--ui-test"))?;
+        app.save();
+        DestroyWindow(hwnd);
+        CloseHandle(mutex);
+        return Ok(());
+    }
+    app.worker = Some(MediaWorker::start(hwnd as isize));
+    app.tray(true);
+    DragAcceptFiles(hwnd, 1);
+    let frame_handle = app.frame_clock.handle;
+    APP.with(|c| *c.borrow_mut() = Some(app));
+    let _drop_target = dropfiles::register(hwnd);
+    let power_notification =
+        RegisterPowerSettingNotification(hwnd, &BRIGHTNESS_GUID, DEVICE_NOTIFY_WINDOW_HANDLE);
+    let mut network_notification = null_mut();
+    NotifyIpInterfaceChange(0, Some(network_changed), hwnd, 0, &mut network_notification);
+    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    SetTimer(hwnd, 1, 1000, None);
+    let mut msg: MSG = std::mem::zeroed();
+    'pump: loop {
+        let ready = MsgWaitForMultipleObjectsEx(
+            1,
+            &frame_handle,
+            INFINITE,
+            QS_ALLINPUT,
+            MWMO_INPUTAVAILABLE,
+        );
+        if ready == WAIT_FAILED {
+            break;
+        }
+        if ready == WAIT_OBJECT_0 {
+            APP.with(|c| {
+                if let Some(a) = c.borrow_mut().as_mut() {
+                    let started = Instant::now();
+                    a.animation_tick();
+                    let phase = if let Some(m) = a.open_anim {
+                        if m.closing {
+                            "closing"
+                        } else {
+                            "opening"
+                        }
+                    } else if a.transition.is_some() {
+                        "slide"
+                    } else if a.closing.is_some() {
+                        "leave-delay"
+                    } else if a.expanded {
+                        "open"
+                    } else {
+                        "closed"
+                    };
+                    a.frame_clock.record(
+                        started.elapsed(),
+                        (a.window_width, a.window_height),
+                        phase,
+                    );
+                    a.frame_clock.reschedule();
+                }
+            });
+        }
+        while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+            if msg.message == WM_QUIT {
+                break 'pump;
+            }
+            let dialog = APP.with(|c| c.borrow().as_ref().map(|a| a.dialog).unwrap_or(null_mut()));
+            if !dialog.is_null() && IsDialogMessageW(dialog, &msg) != 0 {
+                continue;
+            }
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    if !network_notification.is_null() {
+        CancelMibChangeNotify2(network_notification);
+    }
+    UnregisterPowerSettingNotification(power_notification);
+    APP.with(|c| {
+        c.borrow_mut().take();
+    });
+    CloseHandle(mutex);
+    windows::Win32::System::Ole::OleUninitialize();
+    Ok(())
+}

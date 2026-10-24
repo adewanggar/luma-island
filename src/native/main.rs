@@ -1,5 +1,6 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 #![allow(non_snake_case)]
+mod activity;
 mod agenda;
 mod bluetooth;
 mod capture;
@@ -269,6 +270,13 @@ pub struct App {
     pub bluetooth: Option<bluetooth::Watcher>,
     pub bluetooth_retry: Instant,
     pub cpu: reactions::Cpu,
+    pub memory_pressure: activity::MemoryPressure,
+    pub typing: activity::Typing,
+    pub keyboard: Option<activity::Keyboard>,
+    pub keyboard_retry: Instant,
+    pub night_light: Option<activity::NightLight>,
+    pub night_retry: Instant,
+    pub internet: network::Monitor,
     pub cpu_sample_at: Instant,
     pub session_locked: bool,
     pub last_muted: Option<bool>,
@@ -368,6 +376,13 @@ impl App {
             bluetooth: None,
             bluetooth_retry: Instant::now() - Duration::from_secs(31),
             cpu: reactions::Cpu::default(),
+            memory_pressure: activity::MemoryPressure::default(),
+            typing: activity::Typing::default(),
+            keyboard: None,
+            keyboard_retry: Instant::now() - Duration::from_secs(30),
+            night_light: None,
+            night_retry: Instant::now() - Duration::from_secs(30),
+            internet: network::Monitor::new(network::internet_snapshot()),
             cpu_sample_at: Instant::now() - Duration::from_secs(6),
             session_locked: false,
             last_muted: volume
@@ -571,6 +586,7 @@ impl App {
         let now = Instant::now();
         let link = self.network.sample(network::snapshot(), now);
         let wifi = self.wifi.sample(network::wifi_snapshot(), now);
+        let internet = self.internet.sample(network::internet_snapshot(), now);
         if self.state.network_notifications {
             if let network::Update::Changed(connected) = link {
                 self.show_peek(
@@ -583,6 +599,13 @@ impl App {
                     if connected { MINT } else { DIM },
                     false,
                 );
+            }
+            if let network::Update::Changed(connected) = internet {
+                self.react(if connected {
+                    reactions::Mood::Relieved
+                } else {
+                    reactions::Mood::Confused
+                });
             }
             if let network::Update::Changed(connected) = wifi {
                 if !matches!(link, network::Update::Changed(_)) {
@@ -604,7 +627,10 @@ impl App {
                 });
             }
         }
-        if link == network::Update::Recheck || wifi == network::Update::Recheck {
+        if link == network::Update::Recheck
+            || wifi == network::Update::Recheck
+            || internet == network::Update::Recheck
+        {
             SetTimer(self.hwnd, 4, 500, None);
         } else {
             KillTimer(self.hwnd, 4);
@@ -645,6 +671,7 @@ impl App {
     }
     pub unsafe fn session_change(&mut self, locked: bool) {
         self.session_locked = locked;
+        self.configure_activity();
         self.eyes.update(false, Instant::now());
         self.reactions.clear();
         self.cpu = reactions::Cpu::default();
@@ -659,11 +686,69 @@ impl App {
             self.draw();
         }
     }
+    pub unsafe fn configure_activity(&mut self) {
+        let enabled = self.reactions_enabled()
+            && !self.preview
+            && !self.synthetic_input
+            && !self.session_locked;
+        let now = Instant::now();
+        if enabled && self.state.context_feature(4) {
+            if self.keyboard.is_none()
+                && now.duration_since(self.keyboard_retry) >= Duration::from_secs(30)
+            {
+                self.keyboard_retry = now;
+                self.keyboard = activity::Keyboard::start(self.hwnd);
+            }
+        } else {
+            self.keyboard = None;
+            self.keyboard_retry = now - Duration::from_secs(30);
+            self.typing = activity::Typing::default();
+            self.reactions.cancel(reactions::Mood::Typing);
+        }
+        if enabled && self.state.context_feature(5) {
+            if self.night_light.is_none()
+                && now.duration_since(self.night_retry) >= Duration::from_secs(30)
+            {
+                self.night_retry = now;
+                self.night_light = activity::NightLight::start();
+            }
+            if let Some(watcher) = &mut self.night_light {
+                if let Some(on) = watcher.poll() {
+                    if on {
+                        self.react(reactions::Mood::NightLight);
+                    } else {
+                        self.reactions.cancel(reactions::Mood::NightLight);
+                        self.draw();
+                    }
+                }
+            }
+        } else {
+            self.night_light = None;
+            self.night_retry = now - Duration::from_secs(30);
+            self.reactions.cancel(reactions::Mood::NightLight);
+        }
+    }
+    pub unsafe fn typing_activity(&mut self, now: Instant) {
+        if self.state.context_feature(4) && self.reaction_visible() {
+            if self.typing.key(now) {
+                self.react(reactions::Mood::Typing);
+            }
+        } else {
+            self.typing = activity::Typing::default();
+        }
+    }
+    unsafe fn raw_keyboard(&mut self, raw: LPARAM) {
+        if self.keyboard.is_some() && self.reaction_visible() && activity::Keyboard::press(raw) {
+            self.typing_activity(Instant::now());
+        }
+    }
     unsafe fn sample_activity(&mut self) {
+        self.configure_activity();
         let enabled = self.reactions_enabled() && !self.synthetic_input && !self.session_locked;
         if !enabled {
             self.bluetooth = None;
             self.cpu = reactions::Cpu::default();
+            self.memory_pressure = activity::MemoryPressure::default();
             if !self.reactions_enabled() {
                 self.reactions.clear();
             }
@@ -681,7 +766,9 @@ impl App {
         }
         if now.duration_since(self.cpu_sample_at) >= Duration::from_secs(5) {
             self.cpu_sample_at = now;
-            if self.cpu.sample(reactions::cpu_snapshot(), now) {
+            let cpu_high = self.cpu.sample(reactions::cpu_snapshot(), now);
+            let ram_high = self.memory_pressure.sample(activity::memory_percent(), now);
+            if cpu_high || ram_high {
                 self.react(reactions::Mood::Dizzy);
             }
         }
@@ -1892,7 +1979,7 @@ impl App {
                 self.draw();
             }
             103 => {
-                MessageBoxW(self.hwnd,wide("Luma 1.10.0\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
+                MessageBoxW(self.hwnd,wide("Luma 1.11.0\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
             }
             104 => {
                 PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
@@ -2045,6 +2132,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
             | WM_KEYDOWN
             | WM_ACTIVATEAPP
             | WM_CHAR
+            | WM_INPUT
             | WM_MEDIA
             | WM_TRAY
             | WM_DROPFILES
@@ -2095,6 +2183,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
         let x = (l as u16 as i16) as f32 / a.scale;
         let y = ((l as u32 >> 16) as u16 as i16) as f32 / a.scale;
         match msg {
+            WM_INPUT => a.raw_keyboard(l),
             WM_TIMER => {
                 if w == 6 {
                     overview::search(a);
@@ -2497,6 +2586,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
             _ => {}
         }
     });
+    if msg == WM_INPUT {
+        return DefWindowProcW(hwnd, msg, w, l);
+    }
     if msg == WM_POWERBROADCAST || msg == WM_DEVICECHANGE {
         1
     } else {
@@ -2744,6 +2836,11 @@ unsafe fn run() -> Result<(), String> {
     APP.with(|c| *c.borrow_mut() = Some(app));
     let _foreground_watcher = if observe_foreground {
         foreground::Watcher::start(hwnd)
+    } else {
+        None
+    };
+    let _connectivity_watcher = if std::env::var_os("LUMA_SYNTHETIC_INPUT").is_none() {
+        network::InternetWatcher::start(hwnd as isize)
     } else {
         None
     };

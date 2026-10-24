@@ -48,7 +48,7 @@ def state():return json.loads((root/'state.json').read_text(encoding='utf-8'))
 def request():
     child=subprocess.Popen([str(app),'--settings'],env=env)
     assert child.wait(timeout=8)==0
-    time.sleep(.45)
+    time.sleep(.7) # Let the 380 ms morph settle after queued IPC on a busy desktop.
 def close(p):
     for h in windows(p.pid,'Luma'):u.PostMessageW(h,0x10,0,0)
     try:assert p.wait(timeout=8)==0
@@ -84,9 +84,9 @@ try:
     results.append('PASS inline feature switches persist page visibility without changing page IDs')
     # Keyboard-only context tab navigation + independent switches.
     key(h,0x27);key(h,0x09);key(h,0x20) # Context master on
-    for _ in range(4):key(h,0x09);key(h,0x20)
+    for _ in range(6):key(h,0x09);key(h,0x20)
     key(h,0x0d)
-    assert state()['ContextAware'] and state()['ContextFeatures']==[False]*4
+    assert state()['ContextAware'] and state()['ContextFeatures']==[False]*6
     results.append('PASS keyboard navigation changes each context feature independently')
     other_env={**env,'LUMA_DATA':str(root/'other')}
     other=subprocess.Popen([str(app),'--settings'],env=other_env)
@@ -101,7 +101,7 @@ try:
     assert any(e['phase']=='settings-open' for e in trace)
     assert any(abs(e['width']-600)<.1 and abs(e['height']-286)<.1 for e in trace)
     p=subprocess.Popen([str(app),'--settings'],env=env);h=wait_main(p);key(h,0x0d)
-    s=state();assert s['Pages']==[False,True,True,False,True,True,True,True,True] and not s['Mascot'] and not s['Expressions'] and s['Minimal'] and s['ContextFeatures']==[False]*4
+    s=state();assert s['Pages']==[False,True,True,False,True,True,True,True,True] and not s['Mascot'] and not s['Expressions'] and s['Minimal'] and s['ContextFeatures']==[False]*6
     results.append('PASS feature preferences survive restart; notch reaches its expanded settings size')
     # Appearance is the fifth tab. The host adds 20 logical pixels to panel x.
     baseline=state()['AccentColor']

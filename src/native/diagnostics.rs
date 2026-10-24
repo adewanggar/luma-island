@@ -1113,9 +1113,43 @@ unsafe fn activity_check(a: &mut App, results: &mut Vec<String>) -> Result<(), S
         assert!(a.reactions.active.is_none() && !a.frame_clock.active());
     }
     results.push(
-        "PASS all 15 activity expressions render, roll back to the clock and stop the frame timer"
+        "PASS all 17 activity expressions render, roll back to the clock and stop the frame timer"
             .into(),
     );
+    a.reactions = reactions::Engine::default();
+    a.typing = activity::Typing::default();
+    let typing_at = Instant::now();
+    for i in 0..3 {
+        a.typing_activity(typing_at + Duration::from_millis(i * 100));
+        assert!(a.reactions.active.is_none());
+    }
+    a.typing_activity(typing_at + Duration::from_millis(300));
+    assert!(a
+        .reactions
+        .active
+        .is_some_and(|p| p.mood == reactions::Mood::Typing));
+    a.state.context_features[4] = false;
+    a.configure_activity();
+    a.animation_tick();
+    assert!(a.reactions.active.is_none() && !a.frame_clock.active());
+    a.state.context_features[4] = true;
+    results.push("PASS typing requires a burst and its opt-out cancels active/pending animation without retaining text".into());
+    let was_preview = a.preview;
+    let night_switch = a.state.context_features[5];
+    a.preview = false;
+    a.state.context_features[5] = false;
+    a.configure_activity();
+    assert!(a.keyboard.is_some());
+    a.state.context_features[4] = false;
+    a.configure_activity();
+    assert!(a.keyboard.is_none());
+    a.state.context_features[4] = true;
+    a.configure_activity();
+    assert!(a.keyboard.is_some());
+    a.keyboard = None;
+    a.preview = was_preview;
+    a.state.context_features[5] = night_switch;
+    results.push("PASS typing observer unregisters on opt-out and re-enables immediately without a retry delay".into());
     a.reactions = reactions::Engine::default();
     a.react(reactions::Mood::Happy);
     a.reactions.active.as_mut().unwrap().at = Instant::now() - Duration::from_millis(2100);

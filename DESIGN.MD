@@ -1,7 +1,7 @@
 # Luma — UI & Motion Design Guide
 
 Panduan untuk membuat aplikasi lain dengan bahasa visual dan gerakan yang serupa dengan Luma.
-Referensi: implementasi Luma 1.10.0. Dokumen ini bisa disalin ke repository aplikasi baru.
+Referensi: implementasi Luma 1.11.0. Dokumen ini bisa disalin ke repository aplikasi baru.
 
 ## 1. Arah desain
 
@@ -306,7 +306,7 @@ Untuk aplikasi baru:
 - Sediakan akses keyboard untuk tindakan penting dan nama aksesibel pada tombol ikon.
 - Jangan mengandalkan hover atau warna saja untuk menjelaskan fungsi.
 - Periksa kontras, skala DPI, teks panjang, dan ruang antarindikator.
-- Sediakan pilihan **Reduced motion**: hilangkan overshoot dan dekorasi bergerak, dengan transisi singkat atau perubahan langsung. Luma 1.10.0 belum memiliki pengaturan Reduced motion khusus; ini pedoman adaptasi.
+- Sediakan pilihan **Reduced motion**: hilangkan overshoot dan dekorasi bergerak, dengan transisi singkat atau perubahan langsung. Luma 1.11.0 belum memiliki pengaturan Reduced motion khusus; ini pedoman adaptasi.
 - Hentikan frame timer setelah animasi selesai atau indikator tidak terlihat.
 - Kerjakan I/O dan pencarian yang berat di luar jalur render/input.
 - Pakai cache dan daftar yang dibatasi; virtualisasikan daftar panjang.
@@ -397,3 +397,14 @@ Sebelum menyebut aplikasi baru memiliki gaya yang serupa, periksa:
 - [Pengaturan](src/native/settings.rs) dan [launcher](src/native/launcher.rs)
 
 Jika panduan ini disalin ke repository baru, pertahankan token dan prinsipnya; bagian referensi source dapat diganti dengan implementasi proyek tersebut.
+
+
+### Ekspresi kontekstual tambahan
+
+- Mengetik: dua oval membaca satu baris, kembali ke kiri lalu turun; gunakan interpolasi smoothstep agar perpindahannya tetap 60 Hz. Deteksi adalah hitungan aktivitas input, tanpa penyimpanan isi ketikan.
+- Beban CPU/RAM: chevron saling menghadap, getaran subpixel dan satu tetes keringat yang jatuh. Picu setelah kondisi bertahan, bukan setiap lonjakan.
+- Copy: dua kotak membulat dengan centang hitam, squash/stretch kecil, lalu kembali ke jam. Respons boleh mengambil alih gerak mengetik.
+- Night Light: amber #FFB454 dengan opacity 0.7–1 dan skala 0.96–1.02; warna ini menjadi isyarat kondisi layar, sedangkan tema pengguna tetap tersimpan.
+- Offline: tinggi mata asimetris dengan tanda tanya kecil yang bergerak dan berdenyut di tengah.
+
+Respons berlangsung singkat, mengantre dengan batas waktu dan cooldown, serta mengalah pada hover, editor, game, perekaman dan sesi terkunci. Frame clock berhenti setelah selesai. Perubahan status awal membentuk baseline senyap; baca metadata sistem dan jangan mengubah pengaturan perangkat untuk memicu ekspresi.

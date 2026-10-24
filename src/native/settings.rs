@@ -35,8 +35,8 @@ pub const LABELS: [[&str; 10]; 4] = [
         "Meeting microphone",
         "Download progress",
         "Minimal while gaming",
-        "",
-        "",
+        "Typing expressions",
+        "Night Light expressions",
         "",
         "",
         "",
@@ -86,7 +86,7 @@ impl Session {
         }
     }
     pub fn count(&self) -> usize {
-        [7, 10, 5, 2, theme::PRESETS.len() + 1][self.tab]
+        [7, 10, 7, 2, theme::PRESETS.len() + 1][self.tab]
     }
 }
 pub unsafe fn open(a: &mut App) {
@@ -314,6 +314,7 @@ pub unsafe fn save(a: &mut App) {
         || [state.context_feature(1), state.context_feature(2)]
             != [a.state.context_feature(1), a.state.context_feature(2)];
     a.state = state;
+    a.configure_activity();
     a.clipboard.suspended = !a.state.pages[5];
     a.clipboard.new_preview = None;
     let saved = a.clipboard.configure(history, retention);

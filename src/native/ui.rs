@@ -13,11 +13,70 @@ pub fn page_size(page: usize) -> (f32, f32) {
 }
 const EDGE: u32 = 0xff222b38;
 unsafe fn expression(r: &Renderer, p: reactions::Pose, x: f32, y: f32, scale: f32, alpha: f32) {
-    let color = ((alpha.clamp(0.0, 1.0) * 255.0) as u32) << 24 | 0x00c7fff2;
+    let alpha = alpha * p.opacity;
+    let rgb = if p.look == reactions::Look::Night {
+        0x00ffb454
+    } else {
+        0x00c7fff2
+    };
+    let color = ((alpha.clamp(0.0, 1.0) * 255.0) as u32) << 24 | rgb;
     for side in [-1.0_f32, 1.0] {
         let cx = x + (side * 13.0 + p.x) * scale;
         let cy = y + (p.y + if side > 0.0 { p.right_y } else { 0.0 }) * scale;
-        if p.dizzy > 0.1 {
+        if p.look == reactions::Look::Strain {
+            let direction = if side < 0.0 { 1.0 } else { -1.0 };
+            let points = [
+                (cx - 5.0 * direction * scale, cy - 4.5 * scale),
+                (cx + 5.0 * direction * scale, cy),
+                (cx - 5.0 * direction * scale, cy + 4.5 * scale),
+            ];
+            for pair in points.windows(2) {
+                r.line(
+                    pair[0].0,
+                    pair[0].1,
+                    pair[1].0,
+                    pair[1].1,
+                    color,
+                    2.7 * scale,
+                );
+            }
+            for point in points {
+                r.ellipse(
+                    point.0 - 1.35 * scale,
+                    point.1 - 1.35 * scale,
+                    2.7 * scale,
+                    2.7 * scale,
+                    color,
+                );
+            }
+        } else if p.look == reactions::Look::Checks {
+            r.round_rect(
+                cx - p.width * scale / 2.0,
+                cy - p.height * scale / 2.0,
+                p.width * scale,
+                p.height * scale,
+                2.2 * scale,
+                color,
+                None,
+            );
+            let (wx, hy) = (p.width / 11.0 * scale, p.height / 11.0 * scale);
+            r.line(
+                cx - 3.0 * wx,
+                cy,
+                cx - 0.8 * wx,
+                cy + 2.2 * hy,
+                0xff000000,
+                1.5 * scale,
+            );
+            r.line(
+                cx - 0.8 * wx,
+                cy + 2.2 * hy,
+                cx + 3.6 * wx,
+                cy - 3.0 * hy,
+                0xff000000,
+                1.5 * scale,
+            );
+        } else if p.dizzy > 0.1 {
             let mut old = (cx, cy);
             for i in 1..=32 {
                 let t = i as f32 / 32.0;
@@ -54,12 +113,83 @@ unsafe fn expression(r: &Renderer, p: reactions::Pose, x: f32, y: f32, scale: f3
         } else {
             r.ellipse(
                 cx - p.width * scale / 2.0,
-                cy - p.height * scale / 2.0,
+                cy - p.height * (if side > 0.0 { p.right_scale } else { 1.0 }) * scale / 2.0,
                 p.width * scale,
-                p.height * scale,
+                p.height * (if side > 0.0 { p.right_scale } else { 1.0 }) * scale,
                 color,
             );
+            if p.look == reactions::Look::Night {
+                let mut old = (cx - 2.0 * scale, cy - 4.5 * scale);
+                for i in 1..=12 {
+                    let t = i as f32 / 12.0;
+                    let next = (
+                        cx + (-2.0 + 2.0 * (t * std::f32::consts::PI).sin()) * scale,
+                        cy + (-4.5 + t * 9.0) * scale,
+                    );
+                    r.line(
+                        old.0,
+                        old.1,
+                        next.0,
+                        next.1,
+                        ((alpha * 150.0) as u32) << 24 | 0xffffff,
+                        0.7 * scale,
+                    );
+                    old = next;
+                }
+            }
         }
+    }
+    if p.look == reactions::Look::Strain {
+        let x = x + 31.0 * scale;
+        let y = y + (-9.0 + p.detail * 8.0) * scale;
+        let c =
+            (((std::f32::consts::PI * p.detail).sin().max(0.0) * alpha * 255.0) as u32) << 24 | rgb;
+        r.triangle(
+            [
+                (x, y),
+                (x - 2.0 * scale, y + 4.0 * scale),
+                (x + 2.0 * scale, y + 4.0 * scale),
+            ],
+            c,
+        );
+        r.ellipse(
+            x - 2.0 * scale,
+            y + 2.5 * scale,
+            4.0 * scale,
+            4.0 * scale,
+            c,
+        );
+    } else if p.look == reactions::Look::Offline {
+        let c = (((1.0 - p.detail * 0.75) * alpha * 255.0) as u32) << 24 | rgb;
+        let y = y - p.detail * 0.9 * scale;
+        let points = [
+            (-3.0, -5.0),
+            (-2.7, -7.0),
+            (-1.0, -8.0),
+            (1.2, -8.0),
+            (3.0, -6.6),
+            (3.0, -4.7),
+            (1.7, -3.1),
+            (0.0, -2.0),
+            (0.0, 0.0),
+        ];
+        for pair in points.windows(2) {
+            r.line(
+                x + pair[0].0 * scale,
+                y + pair[0].1 * scale,
+                x + pair[1].0 * scale,
+                y + pair[1].1 * scale,
+                c,
+                1.2 * scale,
+            );
+        }
+        r.ellipse(
+            x - 0.8 * scale,
+            y + 2.0 * scale,
+            1.6 * scale,
+            1.6 * scale,
+            c,
+        );
     }
     let Some(icon) = p.icon else {
         return;

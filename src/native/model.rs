@@ -42,8 +42,9 @@ pub struct State {
     pub pages: [bool; 9],
     pub launcher_enabled: bool,
     pub accent_color: u32,
-    // Clipboard preview, microphone, downloads, game minimal mode.
-    pub context_features: [bool; 4],
+    // Clipboard, microphone, downloads, games, typing and Night Light.
+    #[serde(deserialize_with = "deserialize_context_features")]
+    pub context_features: [bool; 6],
     pub mascot: bool,
     pub expressions: bool,
     pub context_aware: bool,
@@ -66,7 +67,7 @@ impl Default for State {
             pages: [true; 9],
             launcher_enabled: true,
             accent_color: crate::theme::DEFAULT,
-            context_features: [true; 4],
+            context_features: [true; 6],
             mascot: true,
             expressions: true,
             context_aware: true,
@@ -94,6 +95,16 @@ fn deserialize_pages<'de, D: serde::Deserializer<'de>>(
         *slot = value;
     }
     Ok(pages)
+}
+fn deserialize_context_features<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<[bool; 6], D::Error> {
+    let saved = Vec::<bool>::deserialize(d)?;
+    let mut flags = [true; 6];
+    for (slot, value) in flags.iter_mut().zip(saved) {
+        *slot = value;
+    }
+    Ok(flags)
 }
 impl State {
     pub fn active_pages(&self) -> Vec<usize> {
@@ -377,6 +388,17 @@ mod tests {
         assert!(!state.mascot && !state.context_aware);
         assert_eq!(state.todos[0].title, "Keep my task");
         assert_eq!(state.shelf.len(), 1);
+    }
+    #[test]
+    fn four_context_flags_migrate_without_losing_preferences() {
+        let state: State=serde_json::from_str(r#"{"ContextFeatures":[false,true,false,true],"AccentColor":4290146559,"BottleMl":450,"Shelf":["Keep.txt"]}"#).unwrap();
+        assert_eq!(
+            state.context_features,
+            [false, true, false, true, true, true]
+        );
+        assert_eq!(state.bottle_ml, 450);
+        assert_eq!(state.shelf, vec!["Keep.txt"]);
+        assert_eq!(state.accent_color, 4290146559);
     }
     #[test]
     fn lrc_repeated_and_offset() {

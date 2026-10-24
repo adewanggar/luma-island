@@ -19,8 +19,10 @@ pub enum Mood {
     Sleep,
     Wake,
     Dizzy,
+    Typing,
+    NightLight,
 }
-pub const ALL: [Mood; 15] = [
+pub const ALL: [Mood; 17] = [
     Mood::Happy,
     Mood::Sleepy,
     Mood::Excited,
@@ -36,11 +38,15 @@ pub const ALL: [Mood; 15] = [
     Mood::Sleep,
     Mood::Wake,
     Mood::Dizzy,
+    Mood::Typing,
+    Mood::NightLight,
 ];
 impl Mood {
     pub fn seconds(self) -> f32 {
         match self {
             Self::Groovy => 4.0,
+            Self::Typing => 2.6,
+            Self::Copy => 2.2,
             Self::Blink => 1.6,
             Self::Sleep | Self::Wake => 2.5,
             _ => 3.2,
@@ -48,6 +54,8 @@ impl Mood {
     }
     fn priority(self) -> u8 {
         match self {
+            Self::Typing => 0,
+            Self::Dizzy => 3,
             Self::Sleep | Self::Wake => 4,
             Self::Sleepy | Self::Awake => 3,
             Self::Happy | Self::Excited | Self::Download => 2,
@@ -57,6 +65,7 @@ impl Mood {
     fn cooldown(self) -> Duration {
         Duration::from_secs(match self {
             Self::Dizzy => 120,
+            Self::Typing => 12,
             Self::Sleepy => 300,
             Self::Blink | Self::Copy => 2,
             Self::Groovy => 8,
@@ -80,11 +89,25 @@ impl Mood {
             "sleep",
             "wake",
             "dizzy",
+            "typing",
+            "night-light",
         ][self as usize]
     }
 }
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Look {
+    Oval,
+    Strain,
+    Checks,
+    Offline,
+    Night,
+}
 #[derive(Clone, Copy)]
 pub struct Pose {
+    pub look: Look,
+    pub opacity: f32,
+    pub detail: f32,
+    pub right_scale: f32,
     pub x: f32,
     pub y: f32,
     pub width: f32,
@@ -107,6 +130,10 @@ fn blink(t: f32, centers: &[f32]) -> f32 {
 }
 pub fn pose(mood: Mood, t: f32) -> Pose {
     let mut p = Pose {
+        look: Look::Oval,
+        opacity: 1.0,
+        detail: 0.0,
+        right_scale: 1.0,
         x: 0.0,
         y: 0.0,
         width: 10.0,
@@ -141,14 +168,17 @@ pub fn pose(mood: Mood, t: f32) -> Pose {
             }
         }
         Mood::Confused => {
-            p.x = 5.0 * (t * 5.0).sin() * opening;
-            p.right_y = 1.5 * (t * 4.0).sin();
+            p.look = Look::Offline;
+            p.height = 10.0;
+            p.right_scale = 1.5;
+            p.right_y = -2.0;
+            p.detail = 0.5 - 0.5 * (t * std::f32::consts::TAU / 1.6).cos();
         }
         Mood::Relieved => {
             p.height = 8.0 + 7.0 * opening;
             close = blink(t, &[1.5]);
         }
-        Mood::Bluetooth | Mood::Copy => {
+        Mood::Bluetooth => {
             p.x = 5.0 * smooth((t - 0.3) / 0.5) * (1.0 - smooth((t - 2.2) / 0.4));
             p.icon = Some(mood);
             p.icon_alpha = smooth((t - 1.0) / 0.4);
@@ -183,8 +213,45 @@ pub fn pose(mood: Mood, t: f32) -> Pose {
             close = blink(t, &[1.6]);
         }
         Mood::Dizzy => {
-            p.dizzy = opening * (1.0 - smooth((t - 2.3) / 0.5));
-            p.x = 1.4 * (t * 8.0).sin() * opening;
+            p.look = Look::Strain;
+            p.x = 0.6 * (t * std::f32::consts::TAU / 0.3).sin();
+            p.y = 0.35 * (t * std::f32::consts::TAU / 0.3).cos();
+            p.detail = (t / 1.5).fract();
+        }
+        Mood::Copy => {
+            p.look = Look::Checks;
+            let squash = (t * std::f32::consts::TAU / 0.55).sin() * (-t * 2.0).exp();
+            p.width = 11.0 * (1.0 + 0.13 * squash);
+            p.height = 11.0 * (1.0 - 0.13 * squash);
+        }
+        Mood::NightLight => {
+            p.look = Look::Night;
+            let breath = 0.5 - 0.5 * (t * std::f32::consts::TAU / 3.2).cos();
+            p.opacity = 0.7 + 0.3 * breath;
+            p.width = 11.0 * (0.96 + 0.06 * breath);
+            p.height = 16.0 * (0.96 + 0.06 * breath);
+        }
+        Mood::Typing => {
+            let keys = [
+                (0.0, -4.0, -1.5),
+                (0.25, 0.0, -1.5),
+                (0.5, 4.0, -1.5),
+                (0.58, -4.0, 2.0),
+                (0.78, 0.5, 2.0),
+                (0.92, 4.0, 2.0),
+                (1.0, -4.0, -1.5),
+            ];
+            let phase = (t / 2.6).clamp(0.0, 1.0);
+            for pair in keys.windows(2) {
+                let (a, b) = (pair[0], pair[1]);
+                if phase >= a.0 && phase <= b.0 {
+                    let u = smooth(((phase - a.0) / (b.0 - a.0)).min(1.0));
+                    p.x = a.1 + (b.1 - a.1) * u;
+                    p.y = a.2 + (b.2 - a.2) * u;
+                    break;
+                }
+            }
+            close = blink(t, &[1.45]);
         }
     }
     p.height = p.height * (1.0 - close) + 1.5 * close;
@@ -198,14 +265,14 @@ pub struct Active {
 pub struct Engine {
     pub active: Option<Active>,
     pending: Option<Active>,
-    last: [Option<Instant>; 15],
+    last: [Option<Instant>; 17],
 }
 impl Default for Engine {
     fn default() -> Self {
         Self {
             active: None,
             pending: None,
-            last: [None; 15],
+            last: [None; 17],
         }
     }
 }
@@ -217,6 +284,9 @@ impl Engine {
             return false;
         }
         self.last[mood as usize] = Some(now);
+        if mood != Mood::Typing && self.active.is_some_and(|a| a.mood == Mood::Typing) {
+            self.active = None;
+        }
         if self
             .pending
             .is_none_or(|p| mood.priority() >= p.mood.priority())
@@ -224,6 +294,14 @@ impl Engine {
             self.pending = Some(Active { mood, at: now });
         }
         true
+    }
+    pub fn cancel(&mut self, mood: Mood) {
+        if self.active.is_some_and(|a| a.mood == mood) {
+            self.active = None;
+        }
+        if self.pending.is_some_and(|a| a.mood == mood) {
+            self.pending = None;
+        }
     }
     pub fn clear(&mut self) {
         self.active = None;
@@ -369,6 +447,7 @@ pub fn native_check() -> Result<Vec<String>, String> {
         }
         let mut results =
             vec!["PASS native system CPU counters advance without creating CPU load".into()];
+        results.extend(unsafe { crate::activity::native_check() });
         match crate::bluetooth::Watcher::start(0) {
             Ok(watcher) => {
                 // AEP discovery's initial enumeration can take about 30 seconds.
@@ -415,7 +494,7 @@ mod tests {
         }
         assert!(pose(Mood::Happy, 1.0).smile > 0.9);
         assert!(pose(Mood::Excited, 1.5).height < 2.0 && pose(Mood::Excited, 1.88).height < 2.0);
-        assert!(pose(Mood::Copy, 1.6).icon_alpha > 0.9);
+        assert_eq!(pose(Mood::Copy, 1.6).look, Look::Checks);
         assert!(pose(Mood::Sleep, 1.0).height < 2.0 && pose(Mood::Wake, 0.0).height < 2.0);
     }
     #[test]
@@ -435,6 +514,25 @@ mod tests {
         assert!(e.pending.is_none());
         e.trigger(Mood::Bluetooth, now);
         assert!(!e.update(true, true, now + Duration::from_secs(9)));
+    }
+    #[test]
+    fn new_context_shapes_and_cancellation_keep_priority() {
+        assert_eq!(pose(Mood::Dizzy, 1.0).look, Look::Strain);
+        assert_eq!(pose(Mood::Copy, 1.0).look, Look::Checks);
+        assert_eq!(pose(Mood::Confused, 1.0).look, Look::Offline);
+        assert_eq!(pose(Mood::NightLight, 1.0).look, Look::Night);
+        let before = pose(Mood::Typing, 0.2);
+        let after = pose(Mood::Typing, 1.0);
+        assert!(before.x < after.x);
+        let mut engine = Engine::default();
+        let now = Instant::now();
+        engine.trigger(Mood::Typing, now);
+        engine.update(true, true, now);
+        engine.trigger(Mood::Awake, now);
+        engine.cancel(Mood::Typing);
+        assert!(engine.active.is_none());
+        engine.update(true, true, now);
+        assert_eq!(engine.active.unwrap().mood, Mood::Awake);
     }
     #[test]
     fn battery_events_are_edges_not_percent_polling() {

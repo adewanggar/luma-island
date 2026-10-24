@@ -113,6 +113,54 @@ pub fn snapshot() -> Option<bool> {
     }
 }
 
+// Connectivity events include Windows internet-access validation changes; no probes or ping loops.
+pub fn internet_snapshot() -> Option<bool> {
+    let profiles = NetworkInformation::GetConnectionProfiles().ok()?;
+    let mut unknown = false;
+    for i in 0..profiles.Size().ok()? {
+        match profiles
+            .GetAt(i)
+            .and_then(|p| p.GetNetworkConnectivityLevel())
+        {
+            Ok(NetworkConnectivityLevel::InternetAccess) => return Some(true),
+            Ok(_) => {}
+            Err(_) => unknown = true,
+        }
+    }
+    if unknown {
+        None
+    } else {
+        Some(false)
+    }
+}
+pub struct InternetWatcher(windows::Foundation::EventRegistrationToken);
+impl InternetWatcher {
+    pub fn start(hwnd: isize) -> Option<Self> {
+        use windows::Networking::Connectivity::NetworkStatusChangedEventHandler;
+        NetworkInformation::NetworkStatusChanged(&NetworkStatusChangedEventHandler::new(
+            move |_| {
+                if hwnd != 0 {
+                    unsafe {
+                        windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
+                            hwnd as _,
+                            crate::WM_NETWORK,
+                            0,
+                            0,
+                        );
+                    }
+                }
+                Ok(())
+            },
+        ))
+        .ok()
+        .map(Self)
+    }
+}
+impl Drop for InternetWatcher {
+    fn drop(&mut self) {
+        let _ = NetworkInformation::RemoveNetworkStatusChanged(self.0);
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

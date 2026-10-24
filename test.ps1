@@ -20,6 +20,8 @@ try {
     Get-Content (Join-Path $env:LUMA_DATA 'ui-test-results.txt')
     & python (Join-Path $PSScriptRoot 'analysis\native_ui_probe.py') $app (Join-Path $root 'controls')
     if ($LASTEXITCODE -ne 0) { throw 'Native controls failed' }
+    & python (Join-Path $PSScriptRoot 'analysis\native_shelf_probe.py') $app (Join-Path $root 'shelf')
+    if ($LASTEXITCODE -ne 0) { throw 'Shelf picker hover recovery failed' }
     & python (Join-Path $PSScriptRoot 'analysis\native_browser_probe.py') $app (Join-Path $root 'browser')
     if ($LASTEXITCODE -ne 0) { throw 'Browser foreground behavior failed' }
     & python (Join-Path $PSScriptRoot 'analysis\native_settings_probe.py') $app (Join-Path $root 'settings')

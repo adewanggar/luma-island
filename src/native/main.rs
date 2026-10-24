@@ -582,6 +582,37 @@ impl App {
         }
         self.draw();
     }
+    pub unsafe fn restore_hover_after_picker(&mut self, hovered: bool) {
+        // Show() runs a nested modal loop while APP is borrowed. A one-shot leave
+        // can be consumed there, so reconcile the cursor and re-arm tracking.
+        self.mouse_down = None;
+        self.drag_started = false;
+        self.set_button_hover(None);
+        self.hover = hovered;
+        self.closing = if hovered { None } else { Some(Instant::now()) };
+        if !self.synthetic_input {
+            let mut track = TRACKMOUSEEVENT {
+                cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_CANCEL | TME_LEAVE,
+                hwndTrack: self.hwnd,
+                dwHoverTime: 0,
+            };
+            TrackMouseEvent(&mut track);
+            if hovered {
+                track.dwFlags = TME_LEAVE;
+                TrackMouseEvent(&mut track);
+            }
+        }
+        self.frame_clock.record(
+            Duration::ZERO,
+            (self.window_width, self.window_height),
+            "shelf-picker-return",
+        );
+        if self.closing.is_some() {
+            self.animate();
+        }
+        self.draw();
+    }
     pub unsafe fn step_page(&mut self, delta: i32) {
         let pages = self.state.active_pages();
         if pages.is_empty() {
@@ -1499,7 +1530,7 @@ impl App {
                 self.draw();
             }
             103 => {
-                MessageBoxW(self.hwnd,wide("Luma 1.6.2\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
+                MessageBoxW(self.hwnd,wide("Luma 1.6.3\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
             }
             104 => {
                 PostMessageW(self.hwnd, WM_CLOSE, 0, 0);

@@ -38,7 +38,8 @@ pub struct WaterEntry {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
 pub struct State {
-    pub pages: [bool; 7],
+    #[serde(deserialize_with = "deserialize_pages")]
+    pub pages: [bool; 9],
     pub launcher_enabled: bool,
     // Clipboard preview, microphone, downloads, game minimal mode.
     pub context_features: [bool; 4],
@@ -61,7 +62,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
-            pages: [true; 7],
+            pages: [true; 9],
             launcher_enabled: true,
             context_features: [true; 4],
             mascot: true,
@@ -81,6 +82,16 @@ impl Default for State {
             shelf: Vec::new(),
         }
     }
+}
+fn deserialize_pages<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<[bool; 9], D::Error> {
+    let saved = Vec::<bool>::deserialize(deserializer)?;
+    let mut pages = [true; 9];
+    for (slot, value) in pages.iter_mut().zip(saved) {
+        *slot = value;
+    }
+    Ok(pages)
 }
 impl State {
     pub fn active_pages(&self) -> Vec<usize> {
@@ -351,6 +362,19 @@ mod tests {
         let b = serde_json::to_vec(&s).unwrap();
         let x: State = serde_json::from_slice(&b).unwrap();
         assert_eq!(x.todos[0].title, "Test");
+    }
+    #[test]
+    fn seven_page_profiles_keep_user_data_when_two_pages_are_added() {
+        let state:State=serde_json::from_str(r#"{"Pages":[false,true,false,true,true,false,true],"BottleMl":450,"GoalMl":2500,"Mascot":false,"ContextAware":false,"Shelf":["C:\\keep.txt"],"Todos":[{"Title":"Keep my task"}]}"#).unwrap();
+        assert_eq!(
+            state.pages,
+            [false, true, false, true, true, false, true, true, true]
+        );
+        assert_eq!(state.bottle_ml, 450);
+        assert_eq!(state.goal_ml, 2500);
+        assert!(!state.mascot && !state.context_aware);
+        assert_eq!(state.todos[0].title, "Keep my task");
+        assert_eq!(state.shelf.len(), 1);
     }
     #[test]
     fn lrc_repeated_and_offset() {

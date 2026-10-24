@@ -11,6 +11,8 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
         "tasks",
         "clipboard",
         "capture",
+        "system",
+        "daily",
     ]
     .into_iter()
     .enumerate()
@@ -33,6 +35,7 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
     water::close(a);
     a.closing = None;
     if workflow {
+        overview_check(a, &mut results)?;
         activity_check(a, &mut results)?;
         a.page = 2;
         a.hover = false;
@@ -576,7 +579,7 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
         a.context = previous_context;
         results.push("PASS individual context and launcher switches apply; unrelated saves preserve active context".into());
         settings::tab(a, 1);
-        for i in 0..7 {
+        for i in 0..PAGE_COUNT {
             settings::toggle(a, i);
         }
         settings::save(a);
@@ -603,7 +606,8 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
         settings::open(a);
         a.settings.as_mut().unwrap().draft = saved_state.clone();
         // Keep only Focus and Tasks to exercise stable IDs and circular navigation.
-        a.settings.as_mut().unwrap().draft.pages = [false, true, false, false, true, false, false];
+        a.settings.as_mut().unwrap().draft.pages =
+            [false, true, false, false, true, false, false, false, false];
         settings::save(a);
         settings::close(a);
         a.open_anim.as_mut().unwrap().start = Instant::now() - Duration::from_millis(400);
@@ -774,6 +778,8 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
         results.push("PASS native JSON round trip".into());
         a.page = 0;
         a.expanded = true;
+        a.open_anim = None;
+        a.draw();
         a.navigate(1, 1);
         assert_eq!(a.page, 1);
         assert!(a.transition.is_some());
@@ -859,6 +865,174 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
         .save_png(&root.join("screenshots/closed.png"))?;
     std::fs::write(root.join("ui-test-results.txt"), results.join("\n"))
         .map_err(|e| e.to_string())?;
+    Ok(())
+}
+unsafe fn overview_check(a: &mut App, results: &mut Vec<String>) -> Result<(), String> {
+    let old_weather = a.overview.weather.clone();
+    let old_monitor = a.monitor.clone();
+    let old_events = a.overview.calendar.events.clone();
+    let root = a.store.root.join("screenshots");
+    let now = Local::now();
+    a.overview.weather = weather::Snapshot {
+        location: Some(weather::Location {
+            id: 1650357,
+            name: "Bandung".into(),
+            admin1: "West Java".into(),
+            country: "Indonesia".into(),
+            country_code: "ID".into(),
+            latitude: -6.92,
+            longitude: 107.61,
+            timezone: "Asia/Jakarta".into(),
+        }),
+        forecast: Some(weather::Forecast {
+            temperature_c: 27.0,
+            apparent_c: Some(29.0),
+            weather_code: 61,
+            is_day: true,
+            rain_probability: Some(85.0),
+            high_c: Some(30.0),
+            low_c: Some(22.0),
+            observed_at: now.timestamp(),
+            fetched_at: now.timestamp(),
+            timezone: "Asia/Jakarta".into(),
+            utc_offset_seconds: 25200,
+        }),
+        status: "Fixture weather".into(),
+        loading: false,
+        offline: false,
+    };
+    a.page = 8;
+    a.expanded = true;
+    a.open_anim = None;
+    a.draw();
+    assert_eq!(
+        (a.window_width, a.window_height),
+        (overview::WIDTH, overview::HEIGHT)
+    );
+    a.renderer
+        .as_ref()
+        .unwrap()
+        .save_png(&root.join("daily-weather.png"))?;
+    overview::city(a);
+    let previous_location = a.overview.weather.location.clone();
+    a.overview.query.as_mut().unwrap().fields[0] = todo::TextField::new("Paris");
+    a.overview.results = vec![
+        weather::Location {
+            name: "Paris".into(),
+            country: "France".into(),
+            ..weather::Location::default()
+        },
+        weather::Location {
+            name: "Paris".into(),
+            country: "United States".into(),
+            ..weather::Location::default()
+        },
+    ];
+    a.overview.search_status.clear();
+    a.draw();
+    a.renderer
+        .as_ref()
+        .unwrap()
+        .save_png(&root.join("daily-city-search.png"))?;
+    overview::key(a, VK_DOWN);
+    assert_eq!(a.overview.search_selection, 1);
+    a.hover = false;
+    a.closing = Some(Instant::now() - Duration::from_secs(1));
+    a.animation_tick();
+    assert!(a.expanded && a.closing.is_none());
+    a.navigate(0, -1);
+    assert_eq!(a.page, 8);
+    overview::cancel(a);
+    assert_eq!(a.overview.weather.location, previous_location);
+    a.closing = None;
+    results.push("PASS Daily Overview expands inline; city search disambiguates results, supports keyboard and preserves editing/cancel state".into());
+    overview::add(a);
+    a.overview.editor.as_mut().unwrap().fields[0] = todo::TextField::new("Daily review fixture");
+    a.overview.editor.as_mut().unwrap().fields[1] = todo::TextField::new("25:99");
+    overview::save(a);
+    assert!(a
+        .overview
+        .editor
+        .as_ref()
+        .is_some_and(|e| !e.error.is_empty()));
+    a.overview.editor.as_mut().unwrap().fields[1] = todo::TextField::new("13:30");
+    overview::save(a);
+    assert!(a.overview.editor.is_none());
+    assert!(a
+        .overview
+        .calendar
+        .events_on(a.overview.day)
+        .iter()
+        .any(|e| e.title == "Daily review fixture"));
+    a.closing = None;
+    a.draw();
+    a.renderer
+        .as_ref()
+        .unwrap()
+        .save_png(&root.join("daily-agenda.png"))?;
+    let count = a.overview.calendar.events.len();
+    overview::add(a);
+    overview::cancel(a);
+    assert_eq!(a.overview.calendar.events.len(), count);
+    results.push(
+        "PASS local agenda validates time, saves inside the notch and preserves events on Cancel"
+            .into(),
+    );
+    a.page = 7;
+    a.open_anim = None;
+    a.monitor = system_monitor::Snapshot {
+        cpu: Some(28.0),
+        gpu: Some(15.0),
+        ram_percent: Some(64.0),
+        ram_used: 8 * 1024 * 1024 * 1024,
+        ram_total: 16 * 1024 * 1024 * 1024,
+        upload_bps: Some(123456.0),
+        download_bps: Some(2345678.0),
+        temperature_c: None,
+        ..system_monitor::Snapshot::default()
+    };
+    for i in 0..60 {
+        a.monitor.history.push_back(system_monitor::Sample {
+            cpu: Some(28.0 + (i as f32 * 0.4).sin() * 12.0),
+            gpu: Some(15.0 + (i as f32 * 0.3).cos() * 9.0),
+            ram: Some(62.0 + i as f32 / 30.0),
+        });
+    }
+    a.draw();
+    a.renderer
+        .as_ref()
+        .unwrap()
+        .save_png(&root.join("system-graphs.png"))?;
+    a.monitor.gpu = None;
+    a.monitor.temperature_c = None;
+    a.draw();
+    a.renderer
+        .as_ref()
+        .unwrap()
+        .save_png(&root.join("system-unavailable.png"))?;
+    results.push("PASS system mini charts render bounded history and explicitly unavailable GPU/temperature readings".into());
+    a.expanded = false;
+    a.draw();
+    a.renderer
+        .as_ref()
+        .unwrap()
+        .save_png(&root.join("weather-closed.png"))?;
+    assert!(a.overview.weather.forecast.is_some());
+    a.overview.weather = old_weather;
+    a.monitor = old_monitor;
+    a.overview.calendar.events = old_events;
+    a.overview.calendar.save()?;
+    a.overview.invalidate();
+    a.page = 2;
+    a.expanded = true;
+    a.open_anim = None;
+    a.closing = None;
+    a.frame_clock.stop();
+    a.draw();
+    results.push(
+        "PASS closed weather indicator shares the header without replacing the centered clock"
+            .into(),
+    );
     Ok(())
 }
 

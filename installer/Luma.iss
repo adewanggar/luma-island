@@ -1,5 +1,5 @@
 #ifndef LumaVersion
-  #define LumaVersion "1.8.0"
+  #define LumaVersion "1.9.0"
 #endif
 #ifndef LumaGuid
   #define LumaGuid "2F0517F5-0C8E-47DD-AC12-FF1EA80C36A8"

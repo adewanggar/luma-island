@@ -79,8 +79,8 @@ try:
     assert not state()['Mascot']
     results.append('PASS Escape animates closed and discards unsaved preferences')
     click(h,248,57) # Features: disable music and file shelf, leave other stable IDs
-    click(h,150,112);click(h,150,208);key(h,0x0d)
-    assert state()['Pages']==[False,True,True,False,True,True,True]
+    click(h,150,112);click(h,150,190);key(h,0x0d)
+    assert state()['Pages']==[False,True,True,False,True,True,True,True,True]
     results.append('PASS inline feature switches persist page visibility without changing page IDs')
     # Keyboard-only context tab navigation + independent switches.
     key(h,0x27);key(h,0x09);key(h,0x20) # Context master on
@@ -101,7 +101,7 @@ try:
     assert any(e['phase']=='settings-open' for e in trace)
     assert any(abs(e['width']-600)<.1 and abs(e['height']-286)<.1 for e in trace)
     p=subprocess.Popen([str(app),'--settings'],env=env);h=wait_main(p);key(h,0x0d)
-    s=state();assert s['Pages']==[False,True,True,False,True,True,True] and not s['Mascot'] and not s['Expressions'] and s['Minimal'] and s['ContextFeatures']==[False]*4
+    s=state();assert s['Pages']==[False,True,True,False,True,True,True,True,True] and not s['Mascot'] and not s['Expressions'] and s['Minimal'] and s['ContextFeatures']==[False]*4
     results.append('PASS feature preferences survive restart; notch reaches its expanded settings size')
 finally:
     if p.poll() is None:close(p)

@@ -4,6 +4,13 @@ pub const OPEN_HEIGHT: f32 = 164.0;
 pub const MUSIC_SEEK_X: f32 = 110.0;
 pub const MUSIC_SEEK_WIDTH: f32 = 266.0;
 pub const SHELF_VISIBLE: usize = 4;
+pub fn page_size(page: usize) -> (f32, f32) {
+    if page == 8 {
+        (overview::WIDTH, overview::HEIGHT)
+    } else {
+        (420.0, OPEN_HEIGHT)
+    }
+}
 const EDGE: u32 = 0xff222b38;
 unsafe fn expression(r: &Renderer, p: reactions::Pose, x: f32, y: f32, scale: f32, alpha: f32) {
     let color = ((alpha.clamp(0.0, 1.0) * 255.0) as u32) << 24 | 0x00c7fff2;
@@ -118,7 +125,7 @@ unsafe fn settings_panel(a: &mut App, r: &mut Renderer, width: f32) {
     let tab = s.tab;
     let focus = s.focus;
     let count = s.count();
-    let values: Vec<_> = (0..count.min(if tab == 3 { 1 } else { 8 }))
+    let values: Vec<_> = (0..count.min(if tab == 3 { 1 } else { 10 }))
         .map(|i| s.value(i))
         .collect();
     let retention = settings::retention_label(s.retention);
@@ -188,10 +195,11 @@ unsafe fn settings_panel(a: &mut App, r: &mut Renderer, width: f32) {
                 ((i - 1) / 2, 1 + (i - 1) % 2)
             }
         } else {
-            (i / 4, i % 4)
+            let rows = if tab == 1 { 5 } else { 4 };
+            (i / rows, i % rows)
         };
         let x = 25.0 + col as f32 * 288.0;
-        let y = 104.0 + row as f32 * 32.0;
+        let y = 104.0 + row as f32 * if tab == 1 { 26.0 } else { 32.0 };
         let action = Action::SettingsToggle(i);
         let zoom = a.button_zoom(action);
         let muted = (tab == 2 && i > 0 && !context_on) || (tab == 3 && !clipboard_on);
@@ -223,14 +231,22 @@ unsafe fn settings_panel(a: &mut App, r: &mut Renderer, width: f32) {
             tint(if on { 0xffc7fff2 } else { 0xffb2b2bc }),
         );
         if focus == i {
-            r.round_rect(x - 6.0, y - 3.0, 277.0, 27.0, 6.0, 0, Some(tint(MINT)));
+            r.round_rect(
+                x - 6.0,
+                y - 3.0,
+                277.0,
+                if tab == 1 { 25.0 } else { 27.0 },
+                6.0,
+                0,
+                Some(tint(MINT)),
+            );
         }
         if interactive {
             a.hits.push(Hit {
                 x: r.ox + x - 4.0,
                 y: y - 4.0,
                 w: 275.0,
-                h: 28.0,
+                h: if tab == 1 { 24.0 } else { 28.0 },
                 action,
             });
         }
@@ -339,7 +355,7 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
         if a.lyrics {
             520.0
         } else {
-            420.0
+            page_size(a.page).0
         }
     } else if a.peek.is_some() {
         360.0
@@ -353,7 +369,11 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
     } else if a.launcher.is_some() {
         launcher::HEIGHT
     } else if a.expanded {
-        OPEN_HEIGHT
+        if a.lyrics {
+            OPEN_HEIGHT
+        } else {
+            page_size(a.page).1
+        }
     } else if a.peek.is_some() {
         60.0
     } else if a.compact() {
@@ -651,7 +671,7 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
         if a.water_editor.is_some() {
             132.0
         } else {
-            120.0
+            h - 44.0
         },
     );
     if pages.is_empty() {
@@ -659,14 +679,20 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
         let progress = easing(t.start.elapsed().as_secs_f32() / 0.34);
         let from = t.from;
         let direction = t.direction;
-        page(a, r, from, -direction * 420.0 * progress, false);
-        page(a, r, a.page, direction * 420.0 * (1.0 - progress), true);
+        page(a, r, from, -direction * w.max(420.0) * progress, false);
+        page(
+            a,
+            r,
+            a.page,
+            direction * w.max(420.0) * (1.0 - progress),
+            true,
+        );
     } else {
         page(a, r, a.page, 0.0, true);
     }
     r.restore(page_clip);
     r.ox = left;
-    if a.water_editor.is_some() {
+    if a.water_editor.is_some() || a.overview.editing() {
         shared_header(a, r, w);
         r.restore(clip);
         return;
@@ -704,7 +730,7 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
             a,
             r,
             "",
-            387.0,
+            w - 33.0,
             66.0,
             16.0,
             16.0,
@@ -713,29 +739,29 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
         );
         let zoom = a.button_zoom(Action::Page(1));
         r.line(
-            395.0 - 2.0 * zoom,
+            w - 25.0 - 2.0 * zoom,
             74.0 - 4.0 * zoom,
-            395.0 + 2.0 * zoom,
+            w - 25.0 + 2.0 * zoom,
             74.0,
             WHITE,
             1.5 * zoom,
         );
         r.line(
-            395.0 + 2.0 * zoom,
+            w - 25.0 + 2.0 * zoom,
             74.0,
-            395.0 - 2.0 * zoom,
+            w - 25.0 - 2.0 * zoom,
             74.0 + 4.0 * zoom,
             WHITE,
             1.5 * zoom,
         );
     }
     let total = 15.0 + pages.len().saturating_sub(1) as f32 * 8.5;
-    let mut x = (420.0 - total) / 2.0;
+    let mut x = (w - total) / 2.0;
     for i in pages {
         let width = if a.page == i { 15.0 } else { 4.0 };
         r.round_rect(
             x,
-            155.0,
+            h - 9.0,
             width,
             3.5,
             1.75,
@@ -744,19 +770,29 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
         );
         a.hits.push(Hit {
             x: left + x - 2.0,
-            y: 150.0,
+            y: h - 14.0,
             w: width + 4.0,
             h: 12.0,
             action: Action::Dot(i),
         });
         x += width + 4.5;
     }
-    button(a, r, "", 350.0, 134.0, 44.0, 28.0, 0, Action::Settings);
+    button(
+        a,
+        r,
+        "",
+        w - 70.0,
+        h - 30.0,
+        44.0,
+        28.0,
+        0,
+        Action::Settings,
+    );
     let settings_zoom = a.button_zoom(Action::Settings);
     r.centered_text(
         "⚙",
-        372.0,
-        148.0 - 12.0 * settings_zoom,
+        w - 48.0,
+        h - 16.0 - 12.0 * settings_zoom,
         40.0 * settings_zoom,
         20.0 * settings_zoom,
         false,
@@ -766,7 +802,74 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
     r.restore(clip);
     r.ox = 0.0;
 }
-unsafe fn button(
+unsafe fn system_page(a: &mut App, r: &mut Renderer) {
+    let data = &a.monitor;
+    for (col, label, value, color) in [
+        (0, "CPU", data.cpu, MINT),
+        (1, "GPU", data.gpu, BLUE),
+        (2, "RAM", data.ram_percent, 0xffbaa9ff),
+    ] {
+        let x = 36.0 + col as f32 * 118.0;
+        r.text(label, x, 36.0, 110.0, 9.0, true, DIM);
+        r.text(
+            &system_monitor::percent(value),
+            x,
+            49.0,
+            110.0,
+            22.0,
+            true,
+            WHITE,
+        );
+        r.line(x, 107.0, x + 108.0, 107.0, 0xff252b34, 1.0);
+        let mut previous = None;
+        let count = data.history.len();
+        for (i, sample) in data.history.iter().enumerate() {
+            let value = match col {
+                0 => sample.cpu,
+                1 => sample.gpu,
+                _ => sample.ram,
+            };
+            if let Some(value) = value {
+                let px = x + 108.0 * (system_monitor::HISTORY.saturating_sub(count) + i) as f32
+                    / (system_monitor::HISTORY - 1) as f32;
+                let py = 106.0 - value.clamp(0.0, 100.0) * 0.29;
+                if let Some((last_x, last_y)) = previous {
+                    r.line(last_x, last_y, px, py, color, 1.4);
+                }
+                previous = Some((px, py));
+            } else {
+                previous = None;
+            }
+        }
+    }
+    r.text(
+        &format!("↑ {}", system_monitor::rate(data.upload_bps)),
+        36.0,
+        116.0,
+        158.0,
+        10.0,
+        false,
+        MINT,
+    );
+    r.text(
+        &format!("↓ {}", system_monitor::rate(data.download_bps)),
+        194.0,
+        116.0,
+        184.0,
+        10.0,
+        false,
+        BLUE,
+    );
+    let temp = data
+        .temperature_c
+        .map(|t| format!("{t:.0}°C · {}", data.temperature_label))
+        .unwrap_or_else(|| "Temperature — · Sensor unavailable".into());
+    r.text(&temp, 36.0, 134.0, 300.0, 8.5, false, DIM);
+    if data.gpu.is_none() {
+        r.text(&data.gpu_status, 154.0, 76.0, 110.0, 7.5, false, DIM);
+    }
+}
+pub(crate) unsafe fn button(
     a: &mut App,
     r: &mut Renderer,
     text: &str,
@@ -826,6 +929,8 @@ unsafe fn header(a: &App, r: &mut Renderer) {
                 "Tasks",
                 "Clipboard",
                 "Capture",
+                "System",
+                "Daily",
             ][a.page]
         },
         110.0,
@@ -885,6 +990,22 @@ unsafe fn shared_header(a: &App, r: &mut Renderer, width: f32) {
     let now = Local::now();
     let clock = now.format("%H:%M").to_string();
     let clock_width = r.text_width(&clock, pose.font, true);
+    if !a.expanded && a.state.pages[8] && !a.capture.recording() && pose.progress < 0.03 {
+        if let Some(forecast) = a.overview.weather.forecast.as_ref() {
+            let x = pose.clock_center_x - clock_width / 2.0 - 18.0;
+            if x > pose.battery_x + 10.0 {
+                overview::weather_icon(
+                    r,
+                    forecast.icon(),
+                    forecast.is_day,
+                    x,
+                    7.0,
+                    13.0,
+                    if forecast.stale() { DIM } else { MINT },
+                );
+            }
+        }
+    }
     if pose.progress > 0.03 {
         let days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
         let months = [
@@ -970,7 +1091,7 @@ unsafe fn music_bars(a: &App, r: &Renderer, x: f32, center_y: f32, width: f32, s
 unsafe fn page(a: &mut App, r: &mut Renderer, p: usize, offset: f32, interactive: bool) {
     let hits = a.hits.len();
     let base = r.ox;
-    r.ox = base + offset;
+    r.ox = base + offset + (a.window_width - page_size(p).0) / 2.0;
     match p {
         0 => music(a, r),
         1 => focus(a, r),
@@ -979,6 +1100,8 @@ unsafe fn page(a: &mut App, r: &mut Renderer, p: usize, offset: f32, interactive
         4 => todo(a, r),
         5 => clipboard_page(a, r),
         6 => capture_page(a, r),
+        7 => system_page(a, r),
+        8 => overview::draw(a, r),
         _ => {}
     }
     if !interactive {

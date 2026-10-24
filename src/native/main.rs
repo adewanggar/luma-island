@@ -1,5 +1,6 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 #![allow(non_snake_case)]
+mod agenda;
 mod bluetooth;
 mod capture;
 mod clipboard;
@@ -17,13 +18,16 @@ mod media;
 mod model;
 mod motion;
 mod network;
+mod overview;
 mod pixels;
 mod reactions;
 mod settings;
+mod system_monitor;
 mod todo;
 mod ui;
 mod visualizer;
 mod water;
+mod weather;
 use chrono::{Local, Timelike};
 use graphics::*;
 use media::*;
@@ -52,12 +56,14 @@ const WM_TRAY: u32 = WM_APP + 2;
 pub const WM_DROP_LIST: u32 = WM_APP + 3;
 const WM_NETWORK: u32 = WM_APP + 4;
 pub const WM_CLIPBOARD_READY: u32 = WM_APP + 5;
+pub const WM_SYSTEM_MONITOR: u32 = WM_APP + 16;
+pub const WM_WEATHER: u32 = WM_APP + 17;
 pub const WM_BLUETOOTH: u32 = WM_APP + 15;
 pub const WM_SESSION: u32 = reactions::WM_SESSION;
 pub const WM_CAPTURE_READY: u32 = WM_APP + 6;
 pub const WM_CAPTURE_SELECTION: u32 = WM_APP + 7;
 pub const WM_FOREGROUND_CHANGED: u32 = WM_APP + 8;
-pub const PAGE_COUNT: usize = 7;
+pub const PAGE_COUNT: usize = 9;
 pub const WM_SETTINGS: u32 = WM_APP + 9;
 pub const WM_CONTEXT_READY: u32 = WM_APP + 10;
 pub const WM_LAUNCHER: u32 = WM_APP + 11;
@@ -157,6 +163,21 @@ pub enum Action {
     LauncherPin(usize),
     ContextOpen,
     ContextMute,
+    WeatherCity,
+    WeatherChoose(usize),
+    WeatherRefresh,
+    WeatherAttribution,
+    WeatherCitiesAttribution,
+    OverviewField(usize),
+    OverviewCancel,
+    OverviewTask(usize),
+    CalendarMonth(i32),
+    CalendarDay(usize),
+    CalendarToday,
+    AgendaAdd,
+    AgendaSave,
+    AgendaRemove(usize),
+    AgendaImport,
     Menu,
 }
 #[derive(Clone, Copy)]
@@ -233,6 +254,10 @@ pub struct App {
     pub fullscreen: bool,
     pub network: network::Monitor,
     pub devices: devices::Monitor,
+    pub overview: overview::Overview,
+    pub monitor_worker: Option<system_monitor::Worker>,
+    pub monitor: system_monitor::Snapshot,
+    pub monitor_visible: bool,
     pub eyes: eyes::Eyes,
     pub reactions: reactions::Engine,
     pub wifi: network::Monitor,
@@ -286,6 +311,7 @@ impl App {
         clipboard.suspended = !state.pages[5];
         let capture = capture::Capture::new(store.root.clone());
         let launcher_favorites = launcher::load(&store.root);
+        let overview = overview::Overview::new(&store.root);
         Ok(Self {
             hwnd,
             scale,
@@ -327,6 +353,10 @@ impl App {
             fullscreen: false,
             network: network::Monitor::new(network::snapshot()),
             devices: devices::Monitor::default(),
+            overview,
+            monitor_worker: None,
+            monitor: system_monitor::Snapshot::default(),
+            monitor_visible: false,
             eyes: eyes::Eyes::default(),
             reactions: reactions::Engine::default(),
             wifi: network::Monitor::new(network::wifi_snapshot()),
@@ -468,6 +498,7 @@ impl App {
         }
     }
     pub unsafe fn draw(&mut self) {
+        self.auxiliary_services();
         if self.reactions.update(
             self.reactions_enabled(),
             self.reaction_visible(),
@@ -486,6 +517,50 @@ impl App {
     }
     pub unsafe fn animate(&self) {
         self.frame_clock.start();
+    }
+    pub unsafe fn auxiliary_services(&mut self) {
+        if self.preview || self.synthetic_input {
+            return;
+        }
+        if self.state.pages[7] && !self.session_locked {
+            if self.monitor_worker.is_none() {
+                match system_monitor::Worker::start(self.hwnd as isize) {
+                    Ok(worker) => self.monitor_worker = Some(worker),
+                    Err(error) => log(&error),
+                }
+            }
+            let visible = self.expanded
+                && self.page == 7
+                && self.settings.is_none()
+                && self.launcher.is_none()
+                && !self.fullscreen;
+            if visible != self.monitor_visible {
+                self.monitor_visible = visible;
+                if let Some(worker) = &self.monitor_worker {
+                    let _ = worker.tx.send(system_monitor::Command::Visible(visible));
+                }
+            }
+        } else {
+            self.monitor_worker = None;
+            self.monitor_visible = false;
+        }
+        if self.state.pages[8] {
+            if self.overview.weather.location.is_some() || self.overview.query.is_some() {
+                overview::ensure_worker(self);
+            }
+        } else {
+            self.overview.worker = None;
+        }
+    }
+    pub unsafe fn poll_monitor(&mut self) {
+        if let Some(worker) = &self.monitor_worker {
+            while let Ok(snapshot) = worker.rx.try_recv() {
+                self.monitor = snapshot;
+            }
+        }
+        if self.expanded && self.page == 7 && self.settings.is_none() {
+            self.draw();
+        }
     }
     pub unsafe fn sample_network(&mut self) {
         let now = Instant::now();
@@ -628,7 +703,11 @@ impl App {
                 start: Instant::now(),
                 duration: Duration::from_millis(380),
                 from,
-                to: (if self.lyrics { 520.0 } else { 420.0 }, ui::OPEN_HEIGHT),
+                to: if self.lyrics {
+                    (520.0, ui::OPEN_HEIGHT)
+                } else {
+                    ui::page_size(self.page)
+                },
                 closing: false,
             });
             self.animate();
@@ -642,6 +721,7 @@ impl App {
         if !self.dialog.is_null()
             || self.capture.selecting
             || self.capture.busy
+            || self.overview.editing()
             || self.water_editor.is_some()
             || (self.page == 4 && self.todo_editor.is_some())
         {
@@ -670,7 +750,8 @@ impl App {
         self.draw();
     }
     pub unsafe fn navigate(&mut self, target: usize, direction: i32) {
-        if self.water_editor.is_some()
+        if self.overview.editing()
+            || self.water_editor.is_some()
             || self.settings.is_some()
             || !self.state.pages[target % PAGE_COUNT]
         {
@@ -691,12 +772,28 @@ impl App {
         if target == self.page && self.expanded && !self.lyrics {
             return;
         }
+        let geometry = self
+            .open_anim
+            .map(|m| m.size())
+            .unwrap_or((self.window_width, self.window_height));
         let from = self.page;
         let slide = self.expanded && !self.lyrics;
         self.expanded = true;
         self.lyrics = false;
         self.peek = None;
         self.page = target;
+        let size = ui::page_size(target);
+        if geometry != size {
+            self.open_anim = Some(motion::ShapeMotion {
+                start: Instant::now(),
+                duration: Duration::from_millis(380),
+                from: geometry,
+                to: size,
+                closing: false,
+            });
+            self.animate();
+        }
+        self.auxiliary_services();
         self.transition = if slide {
             Some(Transition {
                 from,
@@ -782,6 +879,7 @@ impl App {
         if !self.dialog.is_null()
             || self.capture.selecting
             || self.capture.busy
+            || self.overview.editing()
             || self.water_editor.is_some()
             || (self.page == 4 && self.todo_editor.is_some())
         {
@@ -841,6 +939,69 @@ impl App {
     }
     pub unsafe fn action(&mut self, action: Action, x: f32) {
         match action {
+            Action::WeatherCity => overview::city(self),
+            Action::WeatherChoose(index) => overview::choose_city(self, index),
+            Action::WeatherRefresh => {
+                overview::ensure_worker(self);
+                if let Some(worker) = &self.overview.worker {
+                    worker.refresh();
+                }
+            }
+            Action::WeatherAttribution => {
+                ShellExecuteW(
+                    self.hwnd,
+                    wide("open").as_ptr(),
+                    wide(weather::ATTRIBUTION_URL).as_ptr(),
+                    null(),
+                    null(),
+                    SW_SHOWNORMAL,
+                );
+            }
+            Action::WeatherCitiesAttribution => {
+                ShellExecuteW(
+                    self.hwnd,
+                    wide("open").as_ptr(),
+                    wide(weather::GEONAMES_URL).as_ptr(),
+                    null(),
+                    null(),
+                    SW_SHOWNORMAL,
+                );
+            }
+            Action::OverviewField(index) => overview::focus(self, index),
+            Action::OverviewCancel => overview::cancel(self),
+            Action::OverviewTask(index) => {
+                self.navigate(4, 1);
+                todo::begin(self, Some(index));
+            }
+            Action::CalendarMonth(delta) => {
+                self.overview.month = agenda::shift_month(self.overview.month, delta);
+                self.draw();
+            }
+            Action::CalendarDay(index) => {
+                use chrono::Datelike;
+                let month = self.overview.month;
+                if let Some(day) = agenda::month_grid(month.year(), month.month())
+                    .get(index)
+                    .copied()
+                    .flatten()
+                {
+                    self.overview.day = day;
+                    self.overview.scroll = 0;
+                    self.draw();
+                }
+            }
+            Action::CalendarToday => {
+                use chrono::Datelike;
+                let today = Local::now().date_naive();
+                self.overview.day = today;
+                self.overview.month = today.with_day(1).unwrap();
+                self.overview.scroll = 0;
+                self.draw();
+            }
+            Action::AgendaAdd => overview::add(self),
+            Action::AgendaSave => overview::save(self),
+            Action::AgendaRemove(index) => overview::remove(self, index),
+            Action::AgendaImport => dialogs::choose_calendar(self),
             Action::Settings => settings::open(self),
             Action::SettingsTab(tab) => settings::tab(self, tab),
             Action::SettingsToggle(id) => settings::toggle(self, id),
@@ -1239,6 +1400,7 @@ impl App {
             || self.capture.busy
             || self.capture.selecting
             || !self.dialog.is_null()
+            || self.overview.editing()
             || self.water_editor.is_some()
         {
             if self
@@ -1384,6 +1546,7 @@ impl App {
             && !self.synthetic_input
     }
     pub unsafe fn tick(&mut self) {
+        self.auxiliary_services();
         self.sample_activity();
         if self.session_locked {
             self.frame_clock.stop();
@@ -1391,7 +1554,7 @@ impl App {
         }
         self.refresh_foreground(GetForegroundWindow());
         let now = Local::now();
-        let mut redraw = false;
+        let mut redraw = self.overview.roll_day(now.date_naive()) && self.page == 8;
         if self.eyes.update(self.eyes_eligible(), Instant::now()) {
             self.animate();
             redraw = true;
@@ -1435,6 +1598,7 @@ impl App {
             self.react(reactions::Mood::Awake);
         }
         if self.dialog.is_null()
+            && !self.overview.editing()
             && self.water_editor.is_none()
             && !(self.page == 4 && self.todo_editor.is_some())
         {
@@ -1564,6 +1728,7 @@ impl App {
         if !self.dialog.is_null()
             || self.settings.as_ref().is_some_and(|s| !s.closing)
             || self.launcher.as_ref().is_some_and(|s| !s.closing)
+            || self.overview.editing()
             || self.water_editor.is_some()
             || (self.page == 4 && self.todo_editor.is_some())
         {
@@ -1719,7 +1884,7 @@ impl App {
                 self.draw();
             }
             103 => {
-                MessageBoxW(self.hwnd,wide("Luma 1.8.0\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
+                MessageBoxW(self.hwnd,wide("Luma 1.9.0\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
             }
             104 => {
                 PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
@@ -1889,6 +2054,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
             | WM_CAPTURE_SELECTION
             | WM_HOTKEY
             | WM_FOREGROUND_CHANGED
+            | WM_SYSTEM_MONITOR
+            | WM_WEATHER
             | WM_BLUETOOTH
             | WM_SESSION
     );
@@ -1921,7 +2088,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
         let y = ((l as u32 >> 16) as u16 as i16) as f32 / a.scale;
         match msg {
             WM_TIMER => {
-                if w == 5 {
+                if w == 6 {
+                    overview::search(a);
+                } else if w == 5 {
                     KillTimer(hwnd, 5);
                     if let Some(message) = a.devices.flush() {
                         if a.state.device_notifications {
@@ -1932,6 +2101,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                     a.sample_network();
                 } else if w == 3 {
                     if a.launcher.is_some()
+                        || a.overview.editing()
                         || a.water_editor.is_some()
                         || (a.page == 4 && a.todo_editor.is_some())
                     {
@@ -2062,6 +2232,15 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                         launcher::key(a, if delta < 0 { VK_DOWN } else { VK_UP });
                         return;
                     }
+                    if a.page == 8 && a.expanded {
+                        a.overview.scroll = if delta < 0 {
+                            a.overview.scroll + 1
+                        } else {
+                            a.overview.scroll.saturating_sub(1)
+                        };
+                        a.draw();
+                        return;
+                    }
                     if a.lyrics {
                         a.lyric_scroll = (a.lyric_scroll + if delta < 0 { 1 } else { -1 }).max(0);
                         a.draw();
@@ -2104,7 +2283,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                 if a.settings.is_some() {
                     return;
                 }
-                if a.water_editor.is_some() {
+                if a.overview.editing() {
+                    overview::character(a, w as u16);
+                } else if a.water_editor.is_some() {
                     water::character(a, w as u16);
                 } else if a.launcher.is_some() {
                     launcher::character(a, w as u16);
@@ -2121,7 +2302,10 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                     launcher::key(a, w as u16);
                     return;
                 }
-                if !water::key(a, w as u16) && !todo::key(a, w as u16) {
+                if !overview::key(a, w as u16)
+                    && !water::key(a, w as u16)
+                    && !todo::key(a, w as u16)
+                {
                     match w as u16 {
                         VK_LEFT => a.step_page(-1),
                         VK_RIGHT => a.step_page(1),
@@ -2267,6 +2451,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                 }
                 settings::open(a);
             }
+            WM_WEATHER => overview::poll(a),
+            WM_SYSTEM_MONITOR => a.poll_monitor(),
             WM_BLUETOOTH => {
                 let name = a.bluetooth.as_ref().and_then(|b| b.take());
                 if let Some(name) = name.filter(|_| a.state.device_notifications) {
@@ -2342,6 +2528,33 @@ unsafe fn run() -> Result<(), String> {
         let results = context::integration_check(&root)?;
         std::fs::write(root.join("context-test-results.txt"), results.join("\n"))
             .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    if args
+        .iter()
+        .any(|s| s == "--monitor-test" || s == "--weather-live-check")
+    {
+        let root = Store::new().root;
+        std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+        let weather = args.iter().any(|s| s == "--weather-live-check");
+        let results = std::thread::spawn(move || {
+            if weather {
+                weather::live_check()
+            } else {
+                system_monitor::integration_check()
+            }
+        })
+        .join()
+        .map_err(|_| "System/weather check failed")??;
+        std::fs::write(
+            root.join(if weather {
+                "weather-live-results.txt"
+            } else {
+                "monitor-test-results.txt"
+            }),
+            results.join("\n"),
+        )
+        .map_err(|e| e.to_string())?;
         return Ok(());
     }
     if args.iter().any(|s| s == "--capture-test") {

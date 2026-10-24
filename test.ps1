@@ -20,6 +20,8 @@ try {
     Get-Content (Join-Path $env:LUMA_DATA 'ui-test-results.txt')
     & python (Join-Path $PSScriptRoot 'analysis\native_ui_probe.py') $app (Join-Path $root 'controls')
     if ($LASTEXITCODE -ne 0) { throw 'Native controls failed' }
+    & python (Join-Path $PSScriptRoot 'analysis\native_daily_probe.py') $app (Join-Path $root 'daily')
+    if ($LASTEXITCODE -ne 0) { throw 'Native Daily Overview failed' }
     & python (Join-Path $PSScriptRoot 'analysis\native_shelf_probe.py') $app (Join-Path $root 'shelf')
     if ($LASTEXITCODE -ne 0) { throw 'Shelf picker hover recovery failed' }
     & python (Join-Path $PSScriptRoot 'analysis\native_browser_probe.py') $app (Join-Path $root 'browser')
@@ -28,7 +30,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Settings integration failed' }
     & python (Join-Path $PSScriptRoot 'analysis\native_launcher_probe.py') $app (Join-Path $root 'launcher-native')
     if ($LASTEXITCODE -ne 0) { throw 'Launcher controls failed' }
-    foreach ($mode in @('clipboard','capture','context','launcher','activity')) {
+    foreach ($mode in @('clipboard','capture','context','launcher','activity','monitor')) {
         $env:LUMA_DATA = Join-Path $root ($mode + '-integration')
         $integration = Start-Process -FilePath $app -ArgumentList ('--' + $mode + '-test') -PassThru -WindowStyle Hidden
         $integrationTimeout = if ($mode -eq 'activity') { 45000 } else { 35000 }

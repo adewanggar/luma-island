@@ -634,6 +634,11 @@ pub unsafe fn open(a: &mut App) {
     if a.capture.selecting || a.capture.busy {
         return;
     }
+    if a.overview.editing() {
+        a.overview.status = "Save or cancel the current editor first.".into();
+        a.draw();
+        return;
+    }
     if let Some(editor) = &mut a.water_editor {
         editor.error = "Save or cancel Water settings first.".into();
         a.draw();

@@ -69,7 +69,7 @@ try:
  returned=next(i for i,e in enumerate(trace) if e['phase']=='shelf-picker-return')
  assert any(e['phase']=='closed' and abs(e['width']-150)<.1 for e in trace[returned:])
  state=json.loads((root/'state.json').read_text(encoding='utf-8'))
- assert len(state['Pages'])==9 and state['BottleMl']==450 and state['Todos'][0]['Title']=='Keep existing task'
+ assert len(state['Pages'])==10 and state['BottleMl']==450 and state['Todos'][0]['Title']=='Keep existing task'
  results.append('PASS calendar file-picker cancellation restores collapse/hover and legacy seven-page profile data survives migration')
  (root/'daily-test-results.txt').write_text('\n'.join(results),encoding='utf-8');print('\n'.join(results))
 finally:

@@ -30,7 +30,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Settings integration failed' }
     & python (Join-Path $PSScriptRoot 'analysis\native_launcher_probe.py') $app (Join-Path $root 'launcher-native')
     if ($LASTEXITCODE -ne 0) { throw 'Launcher controls failed' }
-    foreach ($mode in @('clipboard','capture','context','launcher','activity','monitor')) {
+    foreach ($mode in @('clipboard','capture','context','launcher','activity','monitor','mixer')) {
         $env:LUMA_DATA = Join-Path $root ($mode + '-integration')
         $integration = Start-Process -FilePath $app -ArgumentList ('--' + $mode + '-test') -PassThru -WindowStyle Hidden
         $integrationTimeout = if ($mode -eq 'activity') { 45000 } else { 35000 }

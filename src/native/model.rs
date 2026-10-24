@@ -39,7 +39,7 @@ pub struct WaterEntry {
 #[serde(default, rename_all = "PascalCase")]
 pub struct State {
     #[serde(deserialize_with = "deserialize_pages")]
-    pub pages: [bool; 9],
+    pub pages: [bool; 10],
     pub launcher_enabled: bool,
     pub accent_color: u32,
     // Clipboard, microphone, downloads, games, typing and Night Light.
@@ -64,7 +64,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
-            pages: [true; 9],
+            pages: [true; 10],
             launcher_enabled: true,
             accent_color: crate::theme::DEFAULT,
             context_features: [true; 6],
@@ -88,9 +88,9 @@ impl Default for State {
 }
 fn deserialize_pages<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
-) -> Result<[bool; 9], D::Error> {
+) -> Result<[bool; 10], D::Error> {
     let saved = Vec::<bool>::deserialize(deserializer)?;
-    let mut pages = [true; 9];
+    let mut pages = [true; 10];
     for (slot, value) in pages.iter_mut().zip(saved) {
         *slot = value;
     }
@@ -381,13 +381,24 @@ mod tests {
         let state:State=serde_json::from_str(r#"{"Pages":[false,true,false,true,true,false,true],"BottleMl":450,"GoalMl":2500,"Mascot":false,"ContextAware":false,"Shelf":["C:\\keep.txt"],"Todos":[{"Title":"Keep my task"}]}"#).unwrap();
         assert_eq!(
             state.pages,
-            [false, true, false, true, true, false, true, true, true]
+            [false, true, false, true, true, false, true, true, true, true]
         );
         assert_eq!(state.bottle_ml, 450);
         assert_eq!(state.goal_ml, 2500);
         assert!(!state.mascot && !state.context_aware);
         assert_eq!(state.todos[0].title, "Keep my task");
         assert_eq!(state.shelf.len(), 1);
+    }
+    #[test]
+    fn nine_page_profiles_keep_their_choices_when_mixer_is_added() {
+        let state: State=serde_json::from_str(r#"{"Pages":[false,true,false,true,false,true,false,true,false],"AccentColor":4286442453,"BottleMl":450,"Todos":[{"Title":"Keep"}]}"#).unwrap();
+        assert_eq!(
+            state.pages,
+            [false, true, false, true, false, true, false, true, false, true]
+        );
+        assert_eq!(state.bottle_ml, 450);
+        assert_eq!(state.todos[0].title, "Keep");
+        assert_eq!(state.accent_color, 4286442453);
     }
     #[test]
     fn four_context_flags_migrate_without_losing_preferences() {

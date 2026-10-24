@@ -4,7 +4,7 @@ pub const WIDTH: f32 = 600.0;
 pub const HEIGHT: f32 = 286.0;
 const RETENTION: [u32; 5] = [1, 24, 168, 720, 0];
 pub const TABS: [&str; 5] = ["General", "Features", "Context", "Clipboard", "Appearance"];
-pub const LABELS: [[&str; 10]; 4] = [
+pub const LABELS: [[&str; 11]; 4] = [
     [
         "Start with Windows",
         "Idle eyes",
@@ -13,6 +13,7 @@ pub const LABELS: [[&str; 10]; 4] = [
         "USB & drive notifications",
         "Water reminders",
         "Activity expressions",
+        "",
         "",
         "",
         "",
@@ -27,6 +28,7 @@ pub const LABELS: [[&str; 10]; 4] = [
         "Screenshot & recording",
         "System monitor",
         "Weather & daily overview",
+        "Per-app volume mixer",
         "Quick launcher",
     ],
     [
@@ -40,8 +42,21 @@ pub const LABELS: [[&str; 10]; 4] = [
         "",
         "",
         "",
+        "",
     ],
-    ["Keep clipboard history", "", "", "", "", "", "", "", "", ""],
+    [
+        "Keep clipboard history",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+    ],
 ];
 pub struct Session {
     pub draft: State,
@@ -86,7 +101,7 @@ impl Session {
         }
     }
     pub fn count(&self) -> usize {
-        [7, 10, 7, 2, theme::PRESETS.len() + 1][self.tab]
+        [7, 11, 7, 2, theme::PRESETS.len() + 1][self.tab]
     }
 }
 pub unsafe fn open(a: &mut App) {
@@ -95,7 +110,7 @@ pub unsafe fn open(a: &mut App) {
         PostMessageW(a.hwnd, WM_SETTINGS, 0, 0);
         return;
     }
-    if a.capture.busy || a.capture.selecting {
+    if a.capture.busy || a.capture.selecting || a.mixer.drag.is_some() {
         return;
     }
     if a.overview.editing() {
@@ -539,7 +554,7 @@ mod tests {
     #[test]
     fn old_profiles_enable_new_features() {
         let state: State = serde_json::from_str(r#"{"Mascot":false}"#).unwrap();
-        assert_eq!(state.active_pages(), (0..9).collect::<Vec<_>>());
+        assert_eq!(state.active_pages(), (0..10).collect::<Vec<_>>());
         assert!(state.launcher_enabled && state.context_features.iter().all(|on| *on));
         assert!(!state.mascot);
         assert_eq!(state.accent_color, theme::DEFAULT);
@@ -549,7 +564,7 @@ mod tests {
     fn save_preserves_live_user_data_and_all_pages_can_be_disabled() {
         let mut current = State::default();
         let mut draft = current.clone();
-        draft.pages = [false; 9];
+        draft.pages = [false; 10];
         draft.expressions = false;
         draft.accent_color = 0x55b6a0ff;
         current.drink();

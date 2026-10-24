@@ -16,6 +16,7 @@ mod graphics;
 mod launcher;
 mod lyrics;
 mod media;
+mod mixer;
 mod model;
 mod motion;
 mod network;
@@ -67,7 +68,8 @@ pub const WM_SESSION: u32 = reactions::WM_SESSION;
 pub const WM_CAPTURE_READY: u32 = WM_APP + 6;
 pub const WM_CAPTURE_SELECTION: u32 = WM_APP + 7;
 pub const WM_FOREGROUND_CHANGED: u32 = WM_APP + 8;
-pub const PAGE_COUNT: usize = 9;
+pub const PAGE_COUNT: usize = 10;
+pub const WM_MIXER_READY: u32 = WM_APP + 18;
 pub const WM_SETTINGS: u32 = WM_APP + 9;
 pub const WM_CONTEXT_READY: u32 = WM_APP + 10;
 pub const WM_LAUNCHER: u32 = WM_APP + 11;
@@ -122,6 +124,8 @@ pub enum Action {
     SettingsClose,
     Page(i32),
     Dot(usize),
+    MixerLevel(usize),
+    MixerMute(usize),
     MediaPlay,
     MediaPrevious,
     MediaNext,
@@ -226,6 +230,7 @@ pub struct App {
     pub state: State,
     pub store: Store,
     pub focus: FocusTimer,
+    pub mixer: mixer::Mixer,
     pub media: MediaState,
     pub visualizer_started: Instant,
     pub worker: Option<MediaWorker>,
@@ -332,6 +337,7 @@ impl App {
             state,
             store,
             focus: FocusTimer::default(),
+            mixer: mixer::Mixer::default(),
             media: MediaState::default(),
             visualizer_started: Instant::now(),
             worker: None,
@@ -542,6 +548,7 @@ impl App {
         if self.preview || self.synthetic_input {
             return;
         }
+        self.mixer_services();
         if self.state.pages[7] && !self.session_locked {
             if self.monitor_worker.is_none() {
                 match system_monitor::Worker::start(self.hwnd as isize) {
@@ -570,6 +577,42 @@ impl App {
             }
         } else {
             self.overview.worker = None;
+        }
+    }
+    pub unsafe fn mixer_services(&mut self) {
+        if !self.state.pages[9] || self.session_locked {
+            self.mixer.stop();
+            return;
+        }
+        let visible = self.expanded
+            && self.page == 9
+            && self.settings.is_none()
+            && self.launcher.is_none()
+            && !self.fullscreen;
+        if visible && self.mixer.worker.is_none() {
+            match mixer::Worker::start(self.hwnd as isize) {
+                Ok(worker) => {
+                    self.mixer.snapshot.status = "Loading audio sessions…".into();
+                    self.mixer.worker = Some(worker);
+                    self.mixer.visible = false;
+                }
+                Err(error) => self.mixer.snapshot.status = error,
+            }
+        }
+        if visible != self.mixer.visible {
+            self.mixer.visible = visible;
+            if !visible {
+                self.mixer.drag = None;
+            }
+            if let Some(worker) = &self.mixer.worker {
+                let _ = worker.tx.send(mixer::Command::Visible(visible));
+            }
+        }
+    }
+    pub unsafe fn poll_mixer(&mut self) {
+        self.mixer.poll();
+        if self.mixer.visible {
+            self.draw();
         }
     }
     pub unsafe fn poll_monitor(&mut self) {
@@ -814,6 +857,7 @@ impl App {
             || self.capture.selecting
             || self.capture.busy
             || self.overview.editing()
+            || self.mixer.drag.is_some()
             || self.water_editor.is_some()
             || (self.page == 4 && self.todo_editor.is_some())
         {
@@ -972,6 +1016,7 @@ impl App {
             || self.capture.selecting
             || self.capture.busy
             || self.overview.editing()
+            || self.mixer.drag.is_some()
             || self.water_editor.is_some()
             || (self.page == 4 && self.todo_editor.is_some())
         {
@@ -1129,6 +1174,11 @@ impl App {
                 let forward = (target + PAGE_COUNT - self.page) % PAGE_COUNT;
                 self.navigate(target, if forward <= PAGE_COUNT / 2 { 1 } else { -1 });
             }
+            Action::MixerLevel(index) => {
+                mixer::begin(self, index, x);
+                mixer::end(self, x);
+            }
+            Action::MixerMute(index) => mixer::mute(self, index),
             Action::MediaPlay => self.send(Command::Toggle),
             Action::MediaPrevious => self.send(Command::Previous),
             Action::MediaNext => self.send(Command::Next),
@@ -1495,6 +1545,7 @@ impl App {
             || self.capture.selecting
             || !self.dialog.is_null()
             || self.overview.editing()
+            || self.mixer.drag.is_some()
             || self.water_editor.is_some()
         {
             if self
@@ -1823,6 +1874,7 @@ impl App {
             || self.settings.as_ref().is_some_and(|s| !s.closing)
             || self.launcher.as_ref().is_some_and(|s| !s.closing)
             || self.overview.editing()
+            || self.mixer.drag.is_some()
             || self.water_editor.is_some()
             || (self.page == 4 && self.todo_editor.is_some())
         {
@@ -1979,7 +2031,7 @@ impl App {
                 self.draw();
             }
             103 => {
-                MessageBoxW(self.hwnd,wide("Luma 1.11.0\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
+                MessageBoxW(self.hwnd,wide("Luma 1.12.0\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
             }
             104 => {
                 PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
@@ -2150,6 +2202,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
             | WM_CAPTURE_SELECTION
             | WM_HOTKEY
             | WM_FOREGROUND_CHANGED
+            | WM_MIXER_READY
+            | WM_CAPTURECHANGED
+            | WM_CANCELMODE
             | WM_SYSTEM_MONITOR
             | WM_WEATHER
             | WM_BLUETOOTH
@@ -2244,6 +2299,10 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                         a.open();
                     }
                 }
+                if a.mixer.drag.is_some() {
+                    mixer::drag(a, x);
+                    return;
+                }
                 if let Some((sx, sy, action)) = a.mouse_down {
                     if GetKeyState(VK_LBUTTON as i32) < 0 {
                         let dx = x - sx;
@@ -2270,7 +2329,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                 a.frame_clock
                     .record(Duration::ZERO, (a.window_width, a.window_height), "leave");
                 a.hover = false;
-                a.closing = if a.capture.busy || a.capture.selecting {
+                a.closing = if a.capture.busy || a.capture.selecting || a.mixer.drag.is_some() {
                     None
                 } else {
                     Some(Instant::now())
@@ -2285,8 +2344,21 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                 if !a.synthetic_input {
                     SetCapture(hwnd);
                 }
+                if let Some(Action::MixerLevel(index)) = a.hit(x, y) {
+                    a.mouse_down = None;
+                    mixer::begin(a, index, x);
+                }
             }
             WM_LBUTTONUP => {
+                if a.mixer.drag.is_some() {
+                    mixer::end(a, x);
+                    a.mouse_down = None;
+                    if !a.synthetic_input {
+                        ReleaseCapture();
+                    }
+                    return;
+                }
+
                 if !a.synthetic_input {
                     ReleaseCapture();
                 }
@@ -2295,6 +2367,15 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                         if let Some(action) = action {
                             a.action(action, x);
                         }
+                    }
+                }
+            }
+            WM_CAPTURECHANGED | WM_CANCELMODE => {
+                if a.mixer.drag.take().is_some() {
+                    a.mouse_down = None;
+                    if !a.hover {
+                        a.closing = Some(Instant::now());
+                        a.animate();
                     }
                 }
             }
@@ -2327,6 +2408,10 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                     let delta = ((w >> 16) as u16 as i16) as i32;
                     if a.launcher.is_some() {
                         launcher::key(a, if delta < 0 { VK_DOWN } else { VK_UP });
+                        return;
+                    }
+                    if a.page == 9 && a.expanded {
+                        mixer::scroll(a, delta);
                         return;
                     }
                     if a.page == 8 && a.expanded {
@@ -2550,6 +2635,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                 settings::open(a);
             }
             WM_WEATHER => overview::poll(a),
+            WM_MIXER_READY => a.poll_mixer(),
             WM_SYSTEM_MONITOR => a.poll_monitor(),
             WM_BLUETOOTH => {
                 let name = a.bluetooth.as_ref().and_then(|b| b.take());
@@ -2586,7 +2672,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
             _ => {}
         }
     });
-    if msg == WM_INPUT {
+    if matches!(msg, WM_INPUT | WM_CANCELMODE | WM_CAPTURECHANGED) {
         return DefWindowProcW(hwnd, msg, w, l);
     }
     if msg == WM_POWERBROADCAST || msg == WM_DEVICECHANGE {
@@ -2613,6 +2699,16 @@ unsafe fn run() -> Result<(), String> {
         .any(|s| s == "--foreground-fixture" || s == "--foreground-fixture-fullscreen")
     {
         return foreground::fixture(args.iter().any(|s| s == "--foreground-fixture-fullscreen"));
+    }
+    if args.iter().any(|s| s == "--mixer-test") {
+        let root = Store::new().root;
+        let result = std::thread::spawn(mixer::integration_check)
+            .join()
+            .map_err(|_| "Mixer test thread panicked")??;
+        std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+        std::fs::write(root.join("mixer-test-results.txt"), result.join("\n"))
+            .map_err(|e| e.to_string())?;
+        return Ok(());
     }
     if args.iter().any(|s| s == "--clipboard-test") {
         let root = Store::new().root;

@@ -1,4 +1,4 @@
-# Luma 1.11.0
+# Luma 1.12.0
 
 Desktop notch untuk Windows, dibangun ulang memakai **Rust dan API Windows native** berdasarkan analisis MCP REA + Ghidra terhadap aplikasi referensi. Nama, ikon, dan ilustrasi kini memakai identitas **Luma**. Source utama ada di `src/native`; runtime aplikasi tidak memakai WPF, .NET, Electron, atau WebView.
 
@@ -72,11 +72,19 @@ Mikrofon diperiksa di worker setiap dua detik; download menggunakan notifikasi p
 ## Fitur
 
 - Pengaturan menyatu di notch: klik **⚙** saat notch terbuka, **Luma Settings** di Start Menu, **Settings** di tray, atau ketik `>settings` di launcher. Notch melebar dengan animasi dan bounce ringan. Lima tab General, Features, Context, Clipboard dan Appearance memuat semua opsi tanpa jendela tambahan. **Save** menerapkan pilihan; **Close / Esc** membuang perubahan yang belum disimpan. Shortcut portable: `Luma.exe --settings`.
-- Pilih fitur aktif di tab **Features**: Music, Focus, Water, Files, Tasks, Clipboard, Capture, System Monitor, Daily Overview dan Quick Launcher. Halaman yang mati dilewati oleh swipe, panah dan titik navigasi. Semua halaman boleh dimatikan; tombol Settings tetap tersedia. Music menghentikan layanan medianya, Focus dijeda, pengingat Water/Tasks tidak ditampilkan dan Clipboard berhenti mengumpulkan riwayat saat fiturnya mati. Data tetap tersimpan. Hentikan rekaman sebelum menonaktifkan Capture.
+- Pilih fitur aktif di tab **Features**: Music, Focus, Water, Files, Tasks, Clipboard, Capture, System Monitor, Daily Overview, Per-app Volume Mixer dan Quick Launcher. Halaman yang mati dilewati oleh swipe, panah dan titik navigasi. Semua halaman boleh dimatikan; tombol Settings tetap tersedia. Music menghentikan layanan medianya, Focus dijeda, pengingat Water/Tasks tidak ditampilkan dan Clipboard berhenti mengumpulkan riwayat saat fiturnya mati. Data tetap tersimpan. Hentikan rekaman sebelum menonaktifkan Capture.
 - Di tab **Context**, preview clipboard, kontrol mikrofon, indikator download, mode minimal saat bermain game, ekspresi mengetik dan ekspresi Night Light dapat diatur satu per satu. Di **Clipboard**, atur pengumpulan riwayat dan masa simpan; item pin tetap disimpan. **← / →** mengganti tab; **Tab**, **Space**, **Enter**, **Esc** mengoperasikan pengaturan melalui keyboard.
 
 - Visualizer musik: lima batang bergerak naik-turun selama status musik Play, di notch tertutup maupun header saat terbuka. Animasi berhenti saat Pause atau indikator tersembunyi. Ini animasi status pemutaran, tanpa mengambil sampel audio.
 - Idle mascot: dua mata oval sesekali menggantikan jam saat notch tertutup, melirik dan berkedip selama tujuh detik. Jam bergulir ke atas saat mata masuk dari bawah; saat kembali, mata turun dan jam masuk dari atas (380 ms). Hover/notifikasi menghentikannya; nonaktifkan melalui **Idle eyes** di Settings atau Luma Mascot di tray. Tidak aktif pada mode garis browser atau saat merekam layar.
+
+## Per-App Volume Mixer
+
+Buka halaman **Mixer** (halaman kesepuluh), atau cari `>mixer` melalui Quick Launcher. Notch melebar untuk menampilkan aplikasi yang memiliki sesi audio Windows: Spotify, Chrome, Discord, game, dan System sounds. Geser slider **0–100%** atau tekan ikon speaker untuk mute/unmute aplikasi tersebut. Volume master speaker tetap terpisah. Roda mouse menggulir jika ada lebih dari empat aplikasi.
+
+Sesi dari executable yang sama digabung menjadi satu baris, termasuk proses Chrome dan sesi pada beberapa output aktif. **Mixed** menunjukkan volume antar-sesi berbeda; menggeser slider menyamakan sesi aplikasi itu. **Some sessions muted** berarti hanya sebagian sesi yang mute. Aplikasi yang belum membuat sesi audio akan muncul setelah mulai memutar suara; sesi pause/idle tetap dapat diatur selama masih tersedia. Sesi yang sudah berakhir dilepas, dan perubahan volume dari luar Luma ikut diperbarui. Aplikasi yang memakai audio exclusive atau tidak menyediakan sesi Windows yang bisa dikontrol mungkin tidak tersedia.
+
+Mixer memakai [Windows ISimpleAudioVolume](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-isimpleaudiovolume-setmastervolume) di worker COM terpisah. Pemantauan berjalan sekitar sekali per detik selama halaman terlihat, berhenti melakukan enumerasi saat tersembunyi, dan dilepas ketika fitur dimatikan. Pengaturan ada di **Settings → Features → Per-app volume mixer**. Profil sembilan halaman lama dipertahankan dengan Mixer ditambahkan di akhir; volume ditangani sesi audio Windows, tanpa memuat ulang pemutar atau mengambil sampel audio. Uji `Luma.exe --mixer-test` membuat dua stream senyap sementara milik proses uji dan hanya mengubah sesi tersebut.
 
 ## Warna tema
 
@@ -149,7 +157,7 @@ python analysis/probe_motion.py
 python analysis/benchmark_native.py
 ```
 
-Installer memakai Inno Setup dari `tools/innosetup/tools/ISCC.exe` atau PATH. `test.ps1` menjalankan unit test Rust, render sembilan halaman, antrean transisi, hover, penyimpanan, editor tugas dan air di notch, kontrol clipboard/capture dan integrasi media melalui audio lokal senyap. PNG dan MP4 diuji lewat encoder/decoder native, termasuk rekaman pendek area desktop. Uji clipboard menyalin fixture sementara dan memulihkan format sebelumnya; bila semua format tidak dapat dipertahankan, uji tersebut dilewati tanpa mengubah clipboard. Probe kontrol memerlukan Python dan Pillow; benchmark memerlukan `psutil`. Probe gerakan memindahkan pointer sebentar pada jendela uji dan mengembalikannya jika pengguna tidak memindahkannya sendiri.
+Installer memakai Inno Setup dari `tools/innosetup/tools/ISCC.exe` atau PATH. `test.ps1` menjalankan unit test Rust, render sepuluh halaman, antrean transisi, hover, penyimpanan, editor tugas dan air di notch, kontrol clipboard/capture dan integrasi media melalui audio lokal senyap. PNG dan MP4 diuji lewat encoder/decoder native, termasuk rekaman pendek area desktop. Uji clipboard menyalin fixture sementara dan memulihkan format sebelumnya; bila semua format tidak dapat dipertahankan, uji tersebut dilewati tanpa mengubah clipboard. Probe kontrol memerlukan Python dan Pillow; benchmark memerlukan `psutil`. Probe gerakan memindahkan pointer sebentar pada jendela uji dan mengembalikannya jika pengguna tidak memindahkannya sendiri.
 
 `python analysis/native_installer_probe.py analysis/luma-installer-verification` menguji clean install, upgrade, reinstall dan paket versi lama dengan AppId serta folder fixture sendiri, tanpa mengubah instalasi, startup atau shortcut Luma pengguna. `Luma.exe --lyrics-live-check` menguji pencarian LRCLIB untuk contoh MMG; jalankan dengan `LUMA_DATA` terpisah. `Luma.exe --weather-live-check` memeriksa geocoding/forecast aktual; `python analysis/native_weather_probe.py dist/Luma/Luma.exe analysis/luma-weather-live` memeriksa pemilihan kota dan cache melalui input native. Uji jaringan ini bergantung pada ketersediaan layanan, sehingga dipisahkan dari suite offline. `--monitor-test` dan probe Daily lokal menjadi bagian suite utama.
 

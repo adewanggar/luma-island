@@ -7,6 +7,8 @@ pub const SHELF_VISIBLE: usize = 4;
 pub fn page_size(page: usize) -> (f32, f32) {
     if page == 8 {
         (overview::WIDTH, overview::HEIGHT)
+    } else if page == 9 {
+        (mixer::WIDTH, mixer::HEIGHT)
     } else {
         (420.0, OPEN_HEIGHT)
     }
@@ -376,7 +378,7 @@ unsafe fn settings_panel(a: &mut App, r: &mut Renderer, width: f32) {
     } else if tab == 3 {
         1
     } else {
-        10
+        11
     }))
         .map(|i| s.value(i))
         .collect();
@@ -448,11 +450,11 @@ unsafe fn settings_panel(a: &mut App, r: &mut Renderer, width: f32) {
                 ((i - 1) / 2, 1 + (i - 1) % 2)
             }
         } else {
-            let rows = if tab == 1 { 5 } else { 4 };
+            let rows = if tab == 1 { 6 } else { 4 };
             (i / rows, i % rows)
         };
         let x = 25.0 + col as f32 * 288.0;
-        let y = 104.0 + row as f32 * if tab == 1 { 26.0 } else { 32.0 };
+        let y = 104.0 + row as f32 * if tab == 1 { 22.0 } else { 32.0 };
         let action = Action::SettingsToggle(i);
         let zoom = a.button_zoom(action);
         let muted = (tab == 2 && i > 0 && !context_on) || (tab == 3 && !clipboard_on);
@@ -488,7 +490,7 @@ unsafe fn settings_panel(a: &mut App, r: &mut Renderer, width: f32) {
                 x - 6.0,
                 y - 3.0,
                 277.0,
-                if tab == 1 { 25.0 } else { 27.0 },
+                if tab == 1 { 21.0 } else { 27.0 },
                 6.0,
                 0,
                 Some(tint(MINT)),
@@ -499,7 +501,7 @@ unsafe fn settings_panel(a: &mut App, r: &mut Renderer, width: f32) {
                 x: r.ox + x - 4.0,
                 y: y - 4.0,
                 w: 275.0,
-                h: if tab == 1 { 24.0 } else { 28.0 },
+                h: if tab == 1 { 20.0 } else { 28.0 },
                 action,
             });
         }
@@ -1195,6 +1197,7 @@ unsafe fn header(a: &App, r: &mut Renderer) {
                 "Capture",
                 "System",
                 "Daily",
+                "Mixer",
             ][a.page]
         },
         110.0,
@@ -1366,6 +1369,7 @@ unsafe fn page(a: &mut App, r: &mut Renderer, p: usize, offset: f32, interactive
         6 => capture_page(a, r),
         7 => system_page(a, r),
         8 => overview::draw(a, r),
+        9 => mixer::draw(a, r),
         _ => {}
     }
     if !interactive {

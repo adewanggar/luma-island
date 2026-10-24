@@ -13,6 +13,7 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
         "capture",
         "system",
         "daily",
+        "mixer",
     ]
     .into_iter()
     .enumerate()
@@ -36,6 +37,7 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
     a.closing = None;
     if workflow {
         overview_check(a, &mut results)?;
+        mixer_check(a, &mut results)?;
         activity_check(a, &mut results)?;
         a.page = 2;
         a.hover = false;
@@ -651,8 +653,9 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
         settings::open(a);
         a.settings.as_mut().unwrap().draft = saved_state.clone();
         // Keep only Focus and Tasks to exercise stable IDs and circular navigation.
-        a.settings.as_mut().unwrap().draft.pages =
-            [false, true, false, false, true, false, false, false, false];
+        a.settings.as_mut().unwrap().draft.pages = [
+            false, true, false, false, true, false, false, false, false, false,
+        ];
         settings::save(a);
         settings::close(a);
         a.open_anim.as_mut().unwrap().start = Instant::now() - Duration::from_millis(400);
@@ -1078,6 +1081,161 @@ unsafe fn overview_check(a: &mut App, results: &mut Vec<String>) -> Result<(), S
         "PASS closed weather indicator shares the header without replacing the centered clock"
             .into(),
     );
+    Ok(())
+}
+
+unsafe fn mixer_check(a: &mut App, results: &mut Vec<String>) -> Result<(), String> {
+    let old = std::mem::take(&mut a.mixer);
+    let page = a.page;
+    let state = a.state.clone();
+    let hover = a.hover;
+    let (worker, commands, out) = mixer::Worker::fixture();
+    a.mixer.worker = Some(worker);
+    a.mixer.snapshot = mixer::Snapshot {
+        rows: [
+            ("spotify", "Spotify", 0.7, false),
+            ("chrome", "Chrome", 0.45, false),
+            ("discord", "Discord", 0.6, true),
+            ("game", "Demo game", 0.85, false),
+            ("system", "System sounds", 0.4, false),
+        ]
+        .into_iter()
+        .map(|(id, name, volume, muted)| mixer::Row {
+            id: id.into(),
+            name: name.into(),
+            volume,
+            muted,
+            mixed: id == "chrome",
+            partly_muted: false,
+            active: true,
+            sessions: if id == "chrome" { 2 } else { 1 },
+        })
+        .collect(),
+        outputs: 2,
+        status: String::new(),
+        ack: 0,
+    };
+    a.page = 9;
+    a.expanded = true;
+    a.hover = true;
+    a.open_anim = None;
+    a.transition = None;
+    a.closing = None;
+    a.draw();
+    a.renderer
+        .as_ref()
+        .unwrap()
+        .save_png(&a.store.root.join("screenshots/mixer-apps.png"))?;
+    assert!((a.window_width - mixer::WIDTH).abs() < 0.01 && a.window_height == mixer::HEIGHT);
+    assert!(a.hits.iter().any(|h| h.action == Action::MixerLevel(0)));
+    mixer::begin(a, 0, 60. + mixer::SLIDER_X + mixer::SLIDER_W * 0.25);
+    mixer::drag(a, 2000.);
+    a.hover = false;
+    a.closing = Some(Instant::now() - Duration::from_secs(1));
+    a.animation_tick();
+    assert!(a.expanded && a.mixer.drag.is_some());
+    let mut fresh = a.mixer.snapshot.clone();
+    fresh.rows.swap(0, 1);
+    out.send(fresh).map_err(|e| e.to_string())?;
+    a.mixer.poll();
+    mixer::drag(a, 60. + mixer::SLIDER_X + mixer::SLIDER_W * 0.4);
+    mixer::end(a, 60. + mixer::SLIDER_X + mixer::SLIDER_W * 0.4);
+    let calls: Vec<_> = commands.try_iter().collect();
+    let last = calls
+        .iter()
+        .rev()
+        .find_map(|c| match c {
+            mixer::Command::Change {
+                seq,
+                id,
+                control: mixer::Control::Volume(v),
+            } => Some((*seq, id, *v)),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(last.1, "spotify");
+    assert!((last.2 - 0.4).abs() < 0.001);
+    results.push("PASS mixer sliders keep a stable app identity through row reordering and hold the notch open while dragging".into());
+    let mut delayed = a.mixer.snapshot.clone();
+    delayed
+        .rows
+        .iter_mut()
+        .find(|r| r.id == "spotify")
+        .unwrap()
+        .volume = 0.1;
+    delayed.ack = 0;
+    out.send(delayed.clone()).map_err(|e| e.to_string())?;
+    a.mixer.poll();
+    assert!(
+        (a.mixer
+            .rows()
+            .iter()
+            .find(|r| r.id == "spotify")
+            .unwrap()
+            .volume
+            - 0.4)
+            .abs()
+            < 0.001
+    );
+    delayed.ack = last.0;
+    delayed
+        .rows
+        .iter_mut()
+        .find(|r| r.id == "spotify")
+        .unwrap()
+        .volume = 0.4;
+    out.send(delayed).map_err(|e| e.to_string())?;
+    a.mixer.poll();
+    let index = a
+        .mixer
+        .rows()
+        .iter()
+        .position(|r| r.id == "spotify")
+        .unwrap();
+    mixer::mute(a, index);
+    assert!(
+        matches!(commands.try_recv(),Ok(mixer::Command::Change{id,control:mixer::Control::Mute(true),..})if id=="spotify")
+    );
+    assert!(
+        a.mixer
+            .rows()
+            .iter()
+            .find(|r| r.id == "spotify")
+            .unwrap()
+            .muted
+    );
+    results.push("PASS mixer mute targets only the chosen app and delayed snapshots do not make slider values jump backwards".into());
+    a.hover = true;
+    a.closing = None;
+    mixer::scroll(a, -120);
+    assert_eq!(a.mixer.scroll, 1);
+    a.draw();
+    a.renderer
+        .as_ref()
+        .unwrap()
+        .save_png(&a.store.root.join("screenshots/mixer-scrolled.png"))?;
+    a.mixer.visible = true;
+    a.page = 0;
+    a.mixer_services();
+    assert!(matches!(
+        commands.try_recv(),
+        Ok(mixer::Command::Visible(false))
+    ));
+    a.state.pages[9] = false;
+    a.mixer_services();
+    assert!(a.mixer.worker.is_none());
+    assert!(matches!(commands.try_recv(), Ok(mixer::Command::Stop)));
+    results.push("PASS mixer scrolls longer app lists, pauses when hidden and releases its worker when disabled".into());
+    a.mixer = old;
+    a.state = state;
+    a.page = page;
+    a.hover = hover;
+    a.expanded = true;
+    a.closing = None;
+    a.open_anim = None;
+    a.transition = None;
+    a.frame_clock.stop();
+    a.draw();
     Ok(())
 }
 

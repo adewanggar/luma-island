@@ -29,6 +29,12 @@ pub fn header_pose(width: f32, minimal: bool, lyrics: bool) -> HeaderPose {
         font: 14.0 + 1.5 * p,
     }
 }
+// The visualizer occupies a right-aligned slot, with a measured clock-text gap.
+// Omit it when an intermediate narrow frame cannot fit both elements.
+pub fn visualizer_x(width: f32, clock_center: f32, clock_width: f32) -> Option<f32> {
+    let x = (640.0 + width) / 2.0 - 32.0;
+    (x >= clock_center + clock_width / 2.0 + 10.0).then_some(x)
+}
 
 #[derive(Clone, Copy)]
 pub struct ShapeMotion {
@@ -196,5 +202,27 @@ mod tests {
             let next = header_pose(150.0 + 270.0 * i as f32 / 100.0, false, false);
             assert!((next.clock_center_x - previous.clock_center_x).abs() < 1.0);
         }
+    }
+    #[test]
+    fn visualizer_reserves_clock_space_through_all_header_widths() {
+        for minimal in [false, true] {
+            for lyrics in [false, true] {
+                for width in 120..=620 {
+                    let pose = header_pose(width as f32, minimal, lyrics);
+                    for clock_width in [40.0, 50.0, 64.0, 76.0] {
+                        if let Some(x) =
+                            visualizer_x(width as f32, pose.clock_center_x, clock_width)
+                        {
+                            assert!(x >= pose.clock_center_x + clock_width / 2.0 + 10.0);
+                            assert!(x + 15.0 <= (640.0 + width as f32) / 2.0 - 8.0);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(visualizer_x(150.0, 320.0, 50.0).is_some());
+        assert!(
+            visualizer_x(600.0, header_pose(600.0, false, false).clock_center_x, 76.0).is_some()
+        );
     }
 }

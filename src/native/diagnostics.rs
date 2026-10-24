@@ -482,6 +482,39 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
         a.animation_tick();
         assert!(a.settings.is_some() && a.open_anim.is_none() && a.closing.is_none());
         results.push("PASS Settings morphs inside the notch, renders four tabs and stays open without an idle frame timer".into());
+        a.media.playing = true;
+        for width in [150.0, 190.0, 280.0, 420.0, 600.0, 614.0] {
+            // Sample narrow, expanded and bounce widths reached by the transition.
+            a.open_anim = Some(motion::ShapeMotion {
+                start: Instant::now(),
+                duration: Duration::from_secs(1),
+                from: (width, 286.0),
+                to: (width, 286.0),
+                closing: false,
+            });
+            a.draw();
+            let pose = motion::header_pose(width, a.compact(), a.lyrics);
+            let renderer = a.renderer.as_mut().unwrap();
+            // The widest possible clock at the current font must retain spacing.
+            let clock_width = (0..24)
+                .flat_map(|hour| (0..60).map(move |minute| format!("{hour:02}:{minute:02}")))
+                .map(|text| renderer.text_width(&text, pose.font, true))
+                .fold(0.0, f32::max);
+            let x = motion::visualizer_x(width, pose.clock_center_x, clock_width).unwrap();
+            assert!(x >= pose.clock_center_x + clock_width / 2.0 + 10.0);
+            renderer.save_png(
+                &root.join(format!("screenshots/settings-playing-{}.png", width as u32)),
+            )?;
+        }
+        a.open_anim = None;
+        a.draw();
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join("screenshots/settings-playing.png"))?;
+        a.media.playing = false;
+        a.animation_tick();
+        results.push("PASS Settings playing header keeps measured clock text and visualizer apart throughout its width transition".into());
         let previous_context = a.context.clone();
         a.context.microphone = Some(context::Microphone {
             id: "settings-fixture".into(),

@@ -455,8 +455,6 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
                 .filter(|_| a.state.context_feature(1))
             {
                 r.ellipse(w - 23.0, 12.0, 6.0, 6.0, if mic.muted { RED } else { MINT });
-            } else if a.media.playing {
-                music_bars(a, r, 122.0, 15.0, 2.0, 3.5);
             }
         }
         shared_header(a, r, w);
@@ -778,14 +776,14 @@ unsafe fn shared_header(a: &App, r: &mut Renderer, width: f32) {
             true,
             WHITE,
         );
-    } else if a.media.playing && pose.progress > 0.8 {
-        let right = (640.0 - width) / 2.0
-            + if a.settings.is_some() {
-                width - 32.0
-            } else {
-                388.0
-            };
-        music_bars(a, r, right, 17.0, 1.8, 3.2);
+    } else if a.media.playing {
+        let closed = !a.expanded || a.open_anim.is_some_and(|m| m.closing && width < 200.0);
+        let mic_badge = closed && a.state.context_feature(1) && a.context.microphone.is_some();
+        if !mic_badge {
+            if let Some(x) = motion::visualizer_x(width, pose.clock_center_x, clock_width) {
+                music_bars(a, r, x, pose.y, 1.8, 3.2);
+            }
+        }
     }
     r.ox = old;
 }

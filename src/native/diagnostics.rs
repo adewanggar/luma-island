@@ -515,6 +515,51 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
         a.animation_tick();
         assert!(a.settings.is_some() && a.open_anim.is_none() && a.closing.is_none());
         results.push("PASS Settings morphs inside the notch, renders four tabs and stays open without an idle frame timer".into());
+        let saved_accent = a.state.accent_color;
+        settings::tab(a, 4);
+        settings::color(a, 2);
+        a.animation_tick();
+        assert!(settings::preview_active(a) && a.frame_clock.active());
+        assert_eq!(a.state.accent_color, saved_accent);
+        assert_eq!(a.renderer.as_ref().unwrap().accent, theme::PRESETS[2].1);
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join("screenshots/theme-lilac.png"))?;
+        a.settings.as_mut().unwrap().preview_start = Instant::now() - Duration::from_millis(1300);
+        a.draw();
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join("screenshots/theme-blink.png"))?;
+        results.push("PASS Appearance renders animated vector eyes on the left and raw palette/custom HEX controls on the right; draft color previews without changing saved state".into());
+        settings::hex_focus(a);
+        settings::character(a, b'1' as u16);
+        settings::save(a);
+        assert_eq!(a.state.accent_color, saved_accent);
+        assert!(a.settings.as_ref().unwrap().status.contains("six HEX"));
+        settings::hex_focus(a);
+        for c in "F5A9D0".encode_utf16() {
+            settings::character(a, c);
+        }
+        assert_eq!(a.settings.as_ref().unwrap().draft.accent_color, 0xfff5a9d0);
+        results.push("PASS custom HEX validates six digits and previews typed color while an incomplete value cannot be saved".into());
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join("screenshots/theme-custom.png"))?;
+        {
+            let s = a.settings.as_mut().unwrap();
+            s.draft.accent_color = saved_accent;
+            s.hex = todo::TextField::new(&theme::hex(saved_accent));
+            s.status.clear();
+        }
+        settings::tab(a, 3);
+        a.animation_tick();
+        assert!(!settings::preview_active(a) && !a.frame_clock.active());
+        results.push(
+            "PASS animated theme preview stops the frame timer when Appearance is left".into(),
+        );
         a.media.playing = true;
         for width in [150.0, 190.0, 280.0, 420.0, 600.0, 614.0] {
             // Sample narrow, expanded and bounce widths reached by the transition.

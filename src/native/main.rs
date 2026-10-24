@@ -23,6 +23,7 @@ mod pixels;
 mod reactions;
 mod settings;
 mod system_monitor;
+mod theme;
 mod todo;
 mod ui;
 mod visualizer;
@@ -112,6 +113,8 @@ pub enum Action {
     SettingsTab(usize),
     SettingsToggle(usize),
     SettingsRetention,
+    SettingsColor(usize),
+    SettingsHex,
     SettingsSave,
     SettingsClose,
     Page(i32),
@@ -1006,6 +1009,8 @@ impl App {
             Action::SettingsTab(tab) => settings::tab(self, tab),
             Action::SettingsToggle(id) => settings::toggle(self, id),
             Action::SettingsRetention => settings::retention(self),
+            Action::SettingsColor(index) => settings::color(self, index),
+            Action::SettingsHex => settings::hex_focus(self),
             Action::SettingsSave => settings::save(self),
             Action::SettingsClose => settings::close(self),
             Action::LauncherQuery => launcher::focus(self, x),
@@ -1794,6 +1799,7 @@ impl App {
             }
         }
         active |= self.visualizer_visible();
+        active |= settings::preview_active(self);
         self.draw();
         if !active && self.closing.is_none() {
             self.frame_clock.stop();
@@ -1884,7 +1890,7 @@ impl App {
                 self.draw();
             }
             103 => {
-                MessageBoxW(self.hwnd,wide("Luma 1.9.0\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
+                MessageBoxW(self.hwnd,wide("Luma 1.10.0\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
             }
             104 => {
                 PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
@@ -2281,6 +2287,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
             }
             WM_CHAR => {
                 if a.settings.is_some() {
+                    settings::character(a, w as u16);
                     return;
                 }
                 if a.overview.editing() {

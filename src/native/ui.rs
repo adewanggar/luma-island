@@ -120,12 +120,134 @@ unsafe fn expression(r: &Renderer, p: reactions::Pose, x: f32, y: f32, scale: f3
         }
     }
 }
+// Native counterpart of assets/luma-theme-eyes.svg; shares idle mascot motion.
+unsafe fn appearance_panel(a: &mut App, r: &mut Renderer, alpha: f32, interactive: bool) {
+    let s = a.settings.as_ref().unwrap();
+    let accent = theme::normalize(s.draft.accent_color);
+    let focus = s.focus;
+    let hex = s.hex.clone();
+    let pose = eyes::pose(0.6 + s.preview_start.elapsed().as_secs_f32() % 5.8);
+    let tint = |c: u32| ((alpha * (c >> 24) as f32) as u32) << 24 | (c & 0xffffff);
+    r.theme_enabled = false;
+    r.line(252.0, 105.0, 252.0, 222.0, tint(0xff24252a), 1.0);
+    r.centered_text(
+        "Make it yours.",
+        136.0,
+        109.0,
+        214.0,
+        12.0,
+        true,
+        tint(WHITE),
+    );
+    let height = pose.height * 2.5;
+    for side in [-1.0, 1.0] {
+        r.ellipse(
+            136.0 + side * 30.0 + pose.x * 2.2 - 12.5,
+            164.0 - height / 2.0,
+            25.0,
+            height,
+            tint(accent),
+        );
+    }
+    r.centered_text(
+        "Looks around. Blinks. Feels like Luma.",
+        136.0,
+        205.0,
+        220.0,
+        9.0,
+        false,
+        tint(DIM),
+    );
+    r.text("Accent color", 279.0, 105.0, 138.0, 11.0, true, tint(WHITE));
+    r.text(
+        theme::name(accent),
+        462.0,
+        105.0,
+        105.0,
+        10.0,
+        false,
+        tint(DIM),
+    );
+    for (i, (name, color)) in theme::PRESETS.iter().enumerate() {
+        let x = 298.0 + (i % 4) as f32 * 72.0;
+        let y = 138.0 + (i / 4) as f32 * 36.0;
+        let action = Action::SettingsColor(i);
+        let size = 20.0 * a.button_zoom(action);
+        r.ellipse(x - size / 2.0, y - size / 2.0, size, size, tint(*color));
+        if accent == *color || focus == i {
+            r.ring(
+                x,
+                y,
+                13.5,
+                1.0,
+                tint(if accent == *color { WHITE } else { DIM }),
+                1.0,
+                false,
+            );
+        }
+        r.centered_text(name, x, y + 12.0, 65.0, 8.5, false, tint(DIM));
+        if interactive {
+            a.hits.push(Hit {
+                x: r.ox + x - 29.0,
+                y: y - 14.0,
+                w: 58.0,
+                h: 34.0,
+                action,
+            });
+        }
+    }
+    r.text("Custom HEX", 279.0, 207.0, 90.0, 10.0, false, tint(DIM));
+    r.round_rect(
+        369.0,
+        201.0,
+        200.0,
+        27.0,
+        7.0,
+        0,
+        Some(tint(if focus == theme::PRESETS.len() {
+            accent
+        } else {
+            0xff38383f
+        })),
+    );
+    r.text("#", 380.0, 206.0, 15.0, 11.0, false, tint(DIM));
+    if focus == theme::PRESETS.len() {
+        let range = hex.range();
+        let before: String = hex.chars[..range.start].iter().collect();
+        let selected = hex.selected();
+        let x = 395.0 + r.text_width(&before, 11.0, false);
+        let w = r.text_width(&selected, 11.0, false);
+        if w > 0.0 {
+            r.rect(x, 205.0, w, 18.0, tint(0xff34343e));
+        }
+        let before: String = hex.chars[..hex.cursor].iter().collect();
+        let x = 395.0 + r.text_width(&before, 11.0, false);
+        r.rect(x, 207.0, 1.0, 13.0, tint(accent));
+    }
+    r.text(&hex.text(), 395.0, 206.0, 156.0, 11.0, false, tint(WHITE));
+    if interactive {
+        a.hits.push(Hit {
+            x: r.ox + 369.0,
+            y: 201.0,
+            w: 200.0,
+            h: 27.0,
+            action: Action::SettingsHex,
+        });
+    }
+    r.theme_enabled = true;
+}
 unsafe fn settings_panel(a: &mut App, r: &mut Renderer, width: f32) {
     let s = a.settings.as_ref().unwrap();
     let tab = s.tab;
     let focus = s.focus;
     let count = s.count();
-    let values: Vec<_> = (0..count.min(if tab == 3 { 1 } else { 10 }))
+    let values: Vec<_> = (0..count.min(if tab == 4 {
+        0
+    } else if tab == 3 {
+        1
+    } else {
+        10
+    }))
         .map(|i| s.value(i))
         .collect();
     let retention = settings::retention_label(s.retention);
@@ -151,24 +273,24 @@ unsafe fn settings_panel(a: &mut App, r: &mut Renderer, width: f32) {
     r.ox += (width - settings::WIDTH) / 2.0;
     r.text("Settings", 24.0, 9.0, 140.0, 17.0, true, tint(WHITE));
     for (i, label) in settings::TABS.iter().enumerate() {
-        let x = 24.0 + i as f32 * 144.0;
+        let x = 24.0 + i as f32 * 110.4;
         r.centered_text(
             label,
-            x + 60.0,
+            x + 55.2,
             48.0,
-            120.0,
+            110.4,
             12.0,
             tab == i,
             tint(if tab == i { WHITE } else { DIM }),
         );
         if tab == i {
-            r.round_rect(x + 34.0, 71.0, 52.0, 2.0, 1.0, tint(MINT), None);
+            r.round_rect(x + 29.2, 71.0, 52.0, 2.0, 1.0, tint(MINT), None);
         }
         if interactive {
             a.hits.push(Hit {
                 x: r.ox + x,
                 y: 43.0,
-                w: 120.0,
+                w: 110.4,
                 h: 32.0,
                 action: Action::SettingsTab(i),
             });
@@ -178,6 +300,7 @@ unsafe fn settings_panel(a: &mut App, r: &mut Renderer, width: f32) {
         0 => "Make Luma feel at home on your desktop.",
         1 => "Choose what appears in your notch. Your data stays saved.",
         2 => "Let Luma respond to what you are doing.",
+        4 => "A little more you. Pick an accent, or enter your own.",
         _ => {
             if clipboard_on {
                 "Your clipboard, ready when you need it."
@@ -289,6 +412,9 @@ unsafe fn settings_panel(a: &mut App, r: &mut Renderer, width: f32) {
             tint(DIM),
         );
     }
+    if tab == 4 {
+        appearance_panel(a, r, alpha, interactive);
+    }
     r.line(24.0, 237.0, 576.0, 237.0, tint(0xff24252a), 1.0);
     r.text(
         if status.is_empty() {
@@ -346,6 +472,14 @@ unsafe fn settings_panel(a: &mut App, r: &mut Renderer, width: f32) {
 }
 pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
     r.clear();
+    r.theme_enabled = true;
+    r.accent = theme::normalize(
+        a.settings
+            .as_ref()
+            .filter(|s| !s.closing)
+            .map(|s| s.draft.accent_color)
+            .unwrap_or(a.state.accent_color),
+    );
     a.hits.clear();
     let mut w = if a.settings.is_some() {
         settings::WIDTH

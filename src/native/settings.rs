@@ -3,7 +3,7 @@ use crate::*;
 pub const WIDTH: f32 = 600.0;
 pub const HEIGHT: f32 = 286.0;
 const RETENTION: [u32; 5] = [1, 24, 168, 720, 0];
-pub const TABS: [&str; 4] = ["General", "Features", "Context", "Clipboard"];
+pub const TABS: [&str; 5] = ["General", "Features", "Context", "Clipboard", "Appearance"];
 pub const LABELS: [[&str; 10]; 4] = [
     [
         "Start with Windows",
@@ -53,6 +53,8 @@ pub struct Session {
     pub status: String,
     pub closing: bool,
     previous: HWND,
+    pub hex: todo::TextField,
+    pub preview_start: Instant,
 }
 impl Session {
     pub fn value(&self, id: usize) -> bool {
@@ -84,7 +86,7 @@ impl Session {
         }
     }
     pub fn count(&self) -> usize {
-        [7, 10, 5, 2][self.tab]
+        [7, 10, 5, 2, theme::PRESETS.len() + 1][self.tab]
     }
 }
 pub unsafe fn open(a: &mut App) {
@@ -132,6 +134,8 @@ pub unsafe fn open(a: &mut App) {
     KillTimer(a.hwnd, 3);
     a.settings = Some(Session {
         draft: a.state.clone(),
+        hex: todo::TextField::new(&theme::hex(a.state.accent_color)),
+        preview_start: Instant::now(),
         startup: startup(),
         history: a.clipboard.index.enabled,
         retention: a.clipboard.index.retention_hours,
@@ -197,8 +201,11 @@ pub unsafe fn close(a: &mut App) {
 }
 pub unsafe fn tab(a: &mut App, tab: usize) {
     if let Some(s) = a.settings.as_mut().filter(|s| !s.closing) {
-        s.tab = tab.min(3);
+        s.tab = tab.min(TABS.len() - 1);
         s.focus = usize::MAX;
+    }
+    if preview_active(a) {
+        a.animate();
     }
     a.draw();
 }
@@ -254,6 +261,7 @@ pub unsafe fn retention(a: &mut App) {
 fn preferences(current: &State, draft: &State) -> State {
     let mut state = current.clone();
     state.pages = draft.pages;
+    state.accent_color = theme::normalize(draft.accent_color);
     state.launcher_enabled = draft.launcher_enabled;
     state.context_features = draft.context_features;
     state.context_aware = draft.context_aware;
@@ -272,6 +280,12 @@ pub unsafe fn save(a: &mut App) {
     let Some(s) = a.settings.as_ref().filter(|s| !s.closing) else {
         return;
     };
+    if theme::parse(&s.hex.text()).is_none() {
+        a.settings.as_mut().unwrap().status = "Use six HEX digits, for example B6A0FF.".into();
+        tab(a, 4);
+        hex_focus(a);
+        return;
+    }
     if !s.draft.pages[6] && a.capture.recording() {
         a.settings.as_mut().unwrap().status = "Stop the recording before disabling Capture.".into();
         a.draw();
@@ -364,10 +378,40 @@ pub unsafe fn key(a: &mut App, key: u16) {
     let Some(s) = a.settings.as_mut().filter(|s| !s.closing) else {
         return;
     };
+    if s.tab == 4 && s.focus == theme::PRESETS.len() {
+        let field = &mut s.hex;
+        let extend = GetKeyState(VK_SHIFT as i32) < 0;
+        match key {
+            VK_LEFT => field.move_to(field.cursor.saturating_sub(1), extend),
+            VK_RIGHT => field.move_to(field.cursor + 1, extend),
+            VK_HOME => field.move_to(0, extend),
+            VK_END => field.move_to(field.chars.len(), extend),
+            VK_DELETE => {
+                field.erase(false);
+                update_hex(s);
+            }
+            _ => {
+                match key {
+                    VK_TAB | VK_UP | VK_DOWN | VK_ESCAPE | VK_RETURN => {}
+                    _ => return,
+                };
+                key_outer(a, key);
+                return;
+            }
+        }
+        a.draw();
+        return;
+    }
+    key_outer(a, key);
+}
+unsafe fn key_outer(a: &mut App, key: u16) {
+    let Some(s) = a.settings.as_mut().filter(|s| !s.closing) else {
+        return;
+    };
     match key {
         VK_ESCAPE => close(a),
         VK_LEFT | VK_RIGHT => {
-            let index = (s.tab + if key == VK_RIGHT { 1 } else { 3 }) % 4;
+            let index = (s.tab + if key == VK_RIGHT { 1 } else { TABS.len() - 1 }) % TABS.len();
             tab(a, index);
         }
         VK_TAB | VK_DOWN | VK_UP => {
@@ -390,6 +434,12 @@ pub unsafe fn key(a: &mut App, key: u16) {
                 close(a);
             } else if focus == s.count() + 1 {
                 save(a);
+            } else if s.tab == 4 {
+                if focus < theme::PRESETS.len() {
+                    color(a, focus);
+                } else {
+                    hex_focus(a);
+                }
             } else if s.tab == 3 && focus == 1 {
                 retention(a);
             } else {
@@ -399,6 +449,79 @@ pub unsafe fn key(a: &mut App, key: u16) {
         VK_RETURN => save(a),
         _ => {}
     }
+}
+pub fn preview_active(a: &App) -> bool {
+    !a.session_locked
+        && !a.fullscreen
+        && a.settings
+            .as_ref()
+            .is_some_and(|s| s.tab == 4 && !s.closing)
+}
+pub unsafe fn color(a: &mut App, index: usize) {
+    let Some((_, color)) = theme::PRESETS.get(index) else {
+        return;
+    };
+    if let Some(s) = a.settings.as_mut().filter(|s| !s.closing) {
+        s.draft.accent_color = *color;
+        s.hex = todo::TextField::new(&theme::hex(*color));
+        s.focus = index;
+        s.status = "Unsaved changes".into();
+    }
+    a.draw();
+}
+pub unsafe fn hex_focus(a: &mut App) {
+    if let Some(s) = a.settings.as_mut().filter(|s| !s.closing) {
+        s.focus = theme::PRESETS.len();
+        s.hex.anchor = 0;
+        s.hex.cursor = s.hex.chars.len();
+    }
+    SetFocus(a.hwnd);
+    a.draw();
+}
+fn update_hex(s: &mut Session) {
+    if let Some(color) = theme::parse(&s.hex.text()) {
+        s.draft.accent_color = color;
+        s.status = "Unsaved changes".into();
+    } else {
+        s.status = "Use six HEX digits, for example B6A0FF.".into();
+    }
+}
+pub unsafe fn character(a: &mut App, code: u16) {
+    let paste = if code == 22 {
+        todo::read_clipboard(a.hwnd)
+    } else {
+        None
+    };
+    let Some(s) = a
+        .settings
+        .as_mut()
+        .filter(|s| !s.closing && s.tab == 4 && s.focus == theme::PRESETS.len())
+    else {
+        return;
+    };
+    match code {
+        1 => {
+            s.hex.anchor = 0;
+            s.hex.cursor = s.hex.chars.len();
+        }
+        8 => s.hex.erase(true),
+        22 => {
+            if let Some(text) = paste {
+                if let Some(color) = theme::parse(&text) {
+                    s.hex = todo::TextField::new(&theme::hex(color));
+                }
+            }
+        }
+        _ => {
+            if let Some(c) = char::from_u32(code as u32).filter(|c| c.is_ascii_hexdigit()) {
+                s.hex.insert(&c.to_ascii_uppercase().to_string(), 6);
+            } else {
+                return;
+            }
+        }
+    }
+    update_hex(s);
+    a.draw();
 }
 pub fn retention_label(hours: u32) -> &'static str {
     match hours {
@@ -418,6 +541,7 @@ mod tests {
         assert_eq!(state.active_pages(), (0..9).collect::<Vec<_>>());
         assert!(state.launcher_enabled && state.context_features.iter().all(|on| *on));
         assert!(!state.mascot);
+        assert_eq!(state.accent_color, theme::DEFAULT);
         assert!(state.expressions);
     }
     #[test]
@@ -426,6 +550,7 @@ mod tests {
         let mut draft = current.clone();
         draft.pages = [false; 9];
         draft.expressions = false;
+        draft.accent_color = 0x55b6a0ff;
         current.drink();
         current.todos.push(model::Todo {
             title: "Keep this task".into(),
@@ -437,5 +562,6 @@ mod tests {
         assert_eq!(saved.todos[0].title, "Keep this task");
         assert!(!saved.context_feature(0));
         assert!(!saved.expressions);
+        assert_eq!(saved.accent_color, 0xffb6a0ff);
     }
 }

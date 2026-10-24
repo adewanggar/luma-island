@@ -41,6 +41,7 @@ pub struct State {
     #[serde(deserialize_with = "deserialize_pages")]
     pub pages: [bool; 9],
     pub launcher_enabled: bool,
+    pub accent_color: u32,
     // Clipboard preview, microphone, downloads, game minimal mode.
     pub context_features: [bool; 4],
     pub mascot: bool,
@@ -64,6 +65,7 @@ impl Default for State {
         Self {
             pages: [true; 9],
             launcher_enabled: true,
+            accent_color: crate::theme::DEFAULT,
             context_features: [true; 4],
             mascot: true,
             expressions: true,

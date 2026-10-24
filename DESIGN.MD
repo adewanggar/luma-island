@@ -1,7 +1,7 @@
 # Luma — UI & Motion Design Guide
 
 Panduan untuk membuat aplikasi lain dengan bahasa visual dan gerakan yang serupa dengan Luma.
-Referensi: implementasi Luma 1.9.0. Dokumen ini bisa disalin ke repository aplikasi baru.
+Referensi: implementasi Luma 1.10.0. Dokumen ini bisa disalin ke repository aplikasi baru.
 
 ## 1. Arah desain
 
@@ -60,6 +60,8 @@ Aturan penggunaan:
 - Pertahankan warna semantik yang sama di semua halaman.
 
 Hindari gradient dekoratif, glow neon, blur tebal, banyak warna aksen sekaligus, dan border berlapis pada setiap kelompok.
+
+Tema kustom mempertahankan permukaan hitam dan warna semantik. Ubah token aksen utama, warna mata, seleksi dan shade tombol/sakelar sebagai satu keluarga. Pilihan Appearance menempatkan preview dua mata vektor yang bergerak di kiri, swatch dan HEX di kanan; semua tetap satu permukaan tanpa kartu tambahan. Preview langsung memakai draft, Save menyimpan dan Close/Esc mengembalikan warna sebelumnya. Animasi preview memakai gerak idle dan hanya meminta frame selama panel terlihat.
 
 ## 4. Tipografi
 
@@ -304,7 +306,7 @@ Untuk aplikasi baru:
 - Sediakan akses keyboard untuk tindakan penting dan nama aksesibel pada tombol ikon.
 - Jangan mengandalkan hover atau warna saja untuk menjelaskan fungsi.
 - Periksa kontras, skala DPI, teks panjang, dan ruang antarindikator.
-- Sediakan pilihan **Reduced motion**: hilangkan overshoot dan dekorasi bergerak, dengan transisi singkat atau perubahan langsung. Luma 1.9.0 belum memiliki pengaturan Reduced motion khusus; ini pedoman adaptasi.
+- Sediakan pilihan **Reduced motion**: hilangkan overshoot dan dekorasi bergerak, dengan transisi singkat atau perubahan langsung. Luma 1.10.0 belum memiliki pengaturan Reduced motion khusus; ini pedoman adaptasi.
 - Hentikan frame timer setelah animasi selesai atau indikator tidak terlihat.
 - Kerjakan I/O dan pencarian yang berat di luar jalur render/input.
 - Pakai cache dan daftar yang dibatasi; virtualisasikan daftar panjang.

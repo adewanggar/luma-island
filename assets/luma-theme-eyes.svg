@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 100" role="img" aria-label="Luma looks left and right and blinks" style="color:#7DEBD5">
+  <g fill="currentColor">
+    <animateTransform attributeName="transform" type="translate" values="0 0;10 0;10 0;-10 0;-10 0;0 0;0 0" keyTimes="0;.16;.30;.48;.68;.84;1" dur="5.8s" repeatCount="indefinite" calcMode="spline" keySplines=".4 0 .2 1;.4 0 .2 1;.4 0 .2 1;.4 0 .2 1;.4 0 .2 1;.4 0 .2 1"/>
+    <ellipse cx="52" cy="50" rx="12" ry="20"><animate attributeName="ry" values="20;20;2;20;20;2;20;20" keyTimes="0;.20;.22;.24;.57;.59;.61;1" dur="5.8s" repeatCount="indefinite"/></ellipse>
+    <ellipse cx="108" cy="50" rx="12" ry="20"><animate attributeName="ry" values="20;20;2;20;20;2;20;20" keyTimes="0;.20;.22;.24;.57;.59;.61;1" dur="5.8s" repeatCount="indefinite"/></ellipse>
+  </g>
+</svg>

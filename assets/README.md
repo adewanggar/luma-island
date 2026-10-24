@@ -25,3 +25,7 @@ Music artwork:
 - `luma-setup-original.png`: original illustration generated with the imagegen skill, built-in tool mode.
 - `luma-setup-sidebar.png`: 656×1256 packaging derivative for the welcome/completion sidebar.
 - [Final prompt and generation details](luma-setup-prompt.md).
+
+## Theme preview vectors
+
+`luma-theme-eyes.svg` is a hand-authored, scalable two-oval look/blink animation using `currentColor`. The Windows preview draws the same visual form with the native renderer and shared idle eye poses, so no SVG engine or browser runtime is required. Its color follows the unsaved Appearance draft.

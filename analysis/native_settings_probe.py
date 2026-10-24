@@ -61,9 +61,9 @@ try:
     u.SendMessageW(h,0x2a3,0x40000000,0);time.sleep(.6)
     # General: change every setting except startup, using the inline hit targets.
     for x,y in [(150,144),(150,176),(150,208),(450,112),(450,144),(450,176)]:click(h,x,y)
-    click(h,392,57) # Context
+    click(h,320,57) # Context
     click(h,150,112) # Master off
-    click(h,536,57) # Clipboard
+    click(h,430,57) # Clipboard
     click(h,150,112);click(h,335,148) # History off, 7 -> 30 days
     click(h,552,259)
     s=state()
@@ -78,7 +78,7 @@ try:
     key(h,0x1b);time.sleep(.4);request();key(h,0x0d)
     assert not state()['Mascot']
     results.append('PASS Escape animates closed and discards unsaved preferences')
-    click(h,248,57) # Features: disable music and file shelf, leave other stable IDs
+    click(h,210,57) # Features: disable music and file shelf, leave other stable IDs
     click(h,150,112);click(h,150,190);key(h,0x0d)
     assert state()['Pages']==[False,True,True,False,True,True,True,True,True]
     results.append('PASS inline feature switches persist page visibility without changing page IDs')
@@ -103,6 +103,23 @@ try:
     p=subprocess.Popen([str(app),'--settings'],env=env);h=wait_main(p);key(h,0x0d)
     s=state();assert s['Pages']==[False,True,True,False,True,True,True,True,True] and not s['Mascot'] and not s['Expressions'] and s['Minimal'] and s['ContextFeatures']==[False]*4
     results.append('PASS feature preferences survive restart; notch reaches its expanded settings size')
+    # Appearance is the fifth tab. The host adds 20 logical pixels to panel x.
+    baseline=state()['AccentColor']
+    click(h,560,57);click(h,462,138);key(h,0x0d)
+    assert state()['AccentColor']==0xffb6a0ff
+    close(p);p=subprocess.Popen([str(app),'--settings'],env=env);h=wait_main(p)
+    assert state()['AccentColor']==0xffb6a0ff
+    results.append('PASS theme swatch saves a per-user accent and survives process restart')
+    click(h,560,57);click(h,488,213)
+    for ch in '12ABEF':u.SendMessageW(h,0x102,ord(ch),0)
+    key(h,0x0d);assert state()['AccentColor']==0xff12abef
+    click(h,488,213);u.SendMessageW(h,0x102,ord('A'),0);key(h,0x0d)
+    assert state()['AccentColor']==0xff12abef
+    results.append('PASS custom HEX edits inline; incomplete input cannot overwrite the saved color')
+    key(h,0x1b);time.sleep(.4);request();click(h,560,57);click(h,390,138)
+    key(h,0x1b);time.sleep(.4);request();key(h,0x0d)
+    assert state()['AccentColor']==0xff12abef
+    results.append('PASS Close/Escape discards an unsaved color and preserves the last saved theme')
 finally:
     if p.poll() is None:close(p)
 (root/'settings-test-results.txt').write_text('\n'.join(results),encoding='utf-8')

@@ -1,4 +1,4 @@
-# Luma 1.9.0
+# Luma 1.10.0
 
 Desktop notch untuk Windows, dibangun ulang memakai **Rust dan API Windows native** berdasarkan analisis MCP REA + Ghidra terhadap aplikasi referensi. Nama, ikon, dan ilustrasi kini memakai identitas **Luma**. Source utama ada di `src/native`; runtime aplikasi tidak memakai WPF, .NET, Electron, atau WebView.
 
@@ -71,12 +71,18 @@ Mikrofon diperiksa di worker setiap dua detik; download menggunakan notifikasi p
 
 ## Fitur
 
-- Pengaturan menyatu di notch: klik **⚙** saat notch terbuka, **Luma Settings** di Start Menu, **Settings** di tray, atau ketik `>settings` di launcher. Notch melebar dengan animasi dan bounce ringan. Empat tab General, Features, Context dan Clipboard memuat semua opsi tanpa jendela tambahan. **Save** menerapkan pilihan; **Close / Esc** membuang perubahan yang belum disimpan. Shortcut portable: `Luma.exe --settings`.
+- Pengaturan menyatu di notch: klik **⚙** saat notch terbuka, **Luma Settings** di Start Menu, **Settings** di tray, atau ketik `>settings` di launcher. Notch melebar dengan animasi dan bounce ringan. Lima tab General, Features, Context, Clipboard dan Appearance memuat semua opsi tanpa jendela tambahan. **Save** menerapkan pilihan; **Close / Esc** membuang perubahan yang belum disimpan. Shortcut portable: `Luma.exe --settings`.
 - Pilih fitur aktif di tab **Features**: Music, Focus, Water, Files, Tasks, Clipboard, Capture, System Monitor, Daily Overview dan Quick Launcher. Halaman yang mati dilewati oleh swipe, panah dan titik navigasi. Semua halaman boleh dimatikan; tombol Settings tetap tersedia. Music menghentikan layanan medianya, Focus dijeda, pengingat Water/Tasks tidak ditampilkan dan Clipboard berhenti mengumpulkan riwayat saat fiturnya mati. Data tetap tersimpan. Hentikan rekaman sebelum menonaktifkan Capture.
 - Di tab **Context**, preview clipboard, kontrol mikrofon, indikator download dan mode minimal saat bermain game dapat diatur satu per satu. Di **Clipboard**, atur pengumpulan riwayat dan masa simpan; item pin tetap disimpan. **← / →** mengganti tab; **Tab**, **Space**, **Enter**, **Esc** mengoperasikan pengaturan melalui keyboard.
 
 - Visualizer musik: lima batang bergerak naik-turun selama status musik Play, di notch tertutup maupun header saat terbuka. Animasi berhenti saat Pause atau indikator tersembunyi. Ini animasi status pemutaran, tanpa mengambil sampel audio.
 - Idle mascot: dua mata oval sesekali menggantikan jam saat notch tertutup, melirik dan berkedip selama tujuh detik. Jam bergulir ke atas saat mata masuk dari bawah; saat kembali, mata turun dan jam masuk dari atas (380 ms). Hover/notifikasi menghentikannya; nonaktifkan melalui **Idle eyes** di Settings atau Luma Mascot di tray. Tidak aktif pada mode garis browser atau saat merekam layar.
+
+## Warna tema
+
+Buka **Settings → Appearance**. Preview mata vektor di kiri melirik dan berkedip seperti idle mascot, sementara pilihan warna berada di kanan. Tersedia Mint, Sky, Lilac, Rose, Peach, Amber, Lime dan Ice; kolom **Custom HEX** menerima enam digit RGB (contoh `B6A0FF`) dengan seleksi, Backspace/Delete, panah, Ctrl+A dan paste Ctrl+V. Preview berubah langsung ketika warna dipilih atau HEX lengkap. **Save** menyimpan warna per pengguna; **Close / Esc** membuang perubahan yang belum disimpan. HEX yang belum lengkap tidak dapat disimpan.
+
+Warna diterapkan pada mata idle/ekspresi, baterai, pilihan aktif, progres aksen utama, sakelar, seleksi dan tombol utama. Latar hitam dan warna informasi/error/rekaman mempertahankan fungsinya. Profil lama memakai Mint secara otomatis. Preview memakai renderer vektor native dan gerakan idle yang sama, tanpa WebView atau worker tambahan. Timer 60 Hz preview hanya aktif selama Appearance terlihat, lalu berhenti ketika tab ditinggalkan, pengaturan ditutup, layar tersembunyi atau sesi dikunci. Referensi SVG yang bisa dipakai ulang ada di `assets/luma-theme-eyes.svg`.
 
 ## Ekspresi aktivitas Windows
 

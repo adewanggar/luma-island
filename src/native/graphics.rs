@@ -120,6 +120,8 @@ pub const MINT: u32 = 0xff7debd5;
 pub const BLUE: u32 = 0xff69caff;
 pub const RED: u32 = 0xffff5265;
 pub struct Renderer {
+    pub accent: u32,
+    pub theme_enabled: bool,
     pub width: i32,
     pub height: i32,
     pub scale: f32,
@@ -187,6 +189,8 @@ impl Renderer {
         GdipCreateStringFormat(0x1800, 0, &mut format);
         GdipSetStringFormatTrimming(format, 3);
         let mut out = Self {
+            accent: crate::theme::DEFAULT,
+            theme_enabled: true,
             width,
             height,
             scale,
@@ -224,23 +228,39 @@ impl Renderer {
     pub unsafe fn clip(&self, x: f32, y: f32, w: f32, h: f32) {
         GdipSetClipRect(self.g, x, y, w, h, 1);
     }
-    unsafe fn brush(color: u32) -> Gp {
+    unsafe fn brush(&self, color: u32) -> Gp {
         let mut b = null_mut();
-        GdipCreateSolidFill(color, &mut b);
+        GdipCreateSolidFill(
+            if self.theme_enabled {
+                crate::theme::map(color, self.accent)
+            } else {
+                color
+            },
+            &mut b,
+        );
         b
     }
-    unsafe fn pen(color: u32, width: f32) -> Gp {
+    unsafe fn pen(&self, color: u32, width: f32) -> Gp {
         let mut p = null_mut();
-        GdipCreatePen1(color, width, 2, &mut p);
+        GdipCreatePen1(
+            if self.theme_enabled {
+                crate::theme::map(color, self.accent)
+            } else {
+                color
+            },
+            width,
+            2,
+            &mut p,
+        );
         p
     }
     pub unsafe fn rect(&self, x: f32, y: f32, w: f32, h: f32, color: u32) {
-        let b = Self::brush(color);
+        let b = self.brush(color);
         GdipFillRectangle(self.g, b, x + self.ox, y + self.oy, w, h);
         GdipDeleteBrush(b);
     }
     pub unsafe fn ellipse(&self, x: f32, y: f32, w: f32, h: f32, color: u32) {
-        let b = Self::brush(color);
+        let b = self.brush(color);
         GdipFillEllipse(self.g, b, x + self.ox, y + self.oy, w, h);
         GdipDeleteBrush(b);
     }
@@ -259,13 +279,13 @@ impl Renderer {
             );
         }
         GdipClosePathFigure(path);
-        let brush = Self::brush(color);
+        let brush = self.brush(color);
         GdipFillPath(self.g, brush, path);
         GdipDeleteBrush(brush);
         GdipDeletePath(path);
     }
     pub unsafe fn line(&self, x: f32, y: f32, x2: f32, y2: f32, color: u32, width: f32) {
-        let p = Self::pen(color, width);
+        let p = self.pen(color, width);
         GdipDrawLine(
             self.g,
             p,
@@ -286,7 +306,7 @@ impl Renderer {
         width: f32,
         gauge: bool,
     ) {
-        let p = Self::pen(if gauge { 0xff153343 } else { 0xff25252b }, width);
+        let p = self.pen(if gauge { 0xff153343 } else { 0xff25252b }, width);
         let (start, sweep) = if gauge {
             (140.0, 260.0)
         } else {
@@ -303,7 +323,7 @@ impl Renderer {
             sweep,
         );
         GdipDeletePen(p);
-        let p = Self::pen(color, width);
+        let p = self.pen(color, width);
         if fraction > 0.0 {
             GdipDrawArc(
                 self.g,
@@ -340,11 +360,11 @@ impl Renderer {
         outline: Option<u32>,
     ) {
         let path = self.rounded_path(x + self.ox, y + self.oy, w, h, r);
-        let b = Self::brush(color);
+        let b = self.brush(color);
         GdipFillPath(self.g, b, path);
         GdipDeleteBrush(b);
         if let Some(c) = outline {
-            let p = Self::pen(c, 1.0);
+            let p = self.pen(c, 1.0);
             GdipDrawPath(self.g, p, path);
             GdipDeletePen(p);
         }
@@ -373,7 +393,7 @@ impl Renderer {
         GdipAddPathLine(p, x, h - r, x, e);
         GdipAddPathBezier(p, x, e, x, e * 0.3, x - e * 0.3, 0.0, x - e, 0.0);
         GdipClosePathFigure(p);
-        let b = Self::brush(0xff000000);
+        let b = self.brush(0xff000000);
         GdipFillPath(self.g, b, p);
         GdipDeleteBrush(b);
         GdipDeletePath(p);
@@ -447,7 +467,7 @@ impl Renderer {
             f
         });
         let utf: Vec<u16> = text.encode_utf16().collect();
-        let b = Self::brush(color);
+        let b = self.brush(color);
         let rect = RectF {
             x: x + self.ox,
             y: y + self.oy,

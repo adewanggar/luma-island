@@ -20,6 +20,8 @@ mod motion;
 mod network;
 mod overview;
 mod pixels;
+#[cfg(debug_assertions)]
+mod promo;
 mod reactions;
 mod settings;
 mod system_monitor;
@@ -2510,6 +2512,10 @@ fn main() {
 unsafe fn run() -> Result<(), String> {
     let args: Vec<String> = std::env::args().collect();
     let _ = windows::Win32::System::Ole::OleInitialize(None);
+    #[cfg(debug_assertions)]
+    if let Some(index) = args.iter().position(|v| v == "--promo-export") {
+        return promo::export(args.get(index + 1).ok_or("Missing export directory")?);
+    }
     if args
         .iter()
         .any(|s| s == "--foreground-fixture" || s == "--foreground-fixture-fullscreen")

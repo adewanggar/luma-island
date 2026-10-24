@@ -550,6 +550,9 @@ impl Renderer {
     }
     pub unsafe fn present(&self, hwnd: HWND, left: i32) {
         GdipFlush(self.g, 0);
+        if hwnd.is_null() {
+            return;
+        }
         let destination = POINT { x: left, y: 0 };
         let source = POINT { x: 0, y: 0 };
         let size = SIZE {

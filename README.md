@@ -1,4 +1,4 @@
-# Luma 1.6.0
+# Luma 1.6.1
 
 Desktop notch untuk Windows, dibangun ulang memakai **Rust dan API Windows native** berdasarkan analisis MCP REA + Ghidra terhadap aplikasi referensi. Nama, ikon, dan ilustrasi kini memakai identitas **Luma**. Source utama ada di `src/native`; runtime aplikasi tidak memakai WPF, .NET, Electron, atau WebView.
 
@@ -59,7 +59,7 @@ Mikrofon diperiksa di worker setiap dua detik; download menggunakan notifikasi p
 - Pilih fitur aktif di tab **Features**: Music, Focus, Water, Files, Tasks, Clipboard, Capture dan Quick Launcher. Halaman yang mati dilewati oleh swipe, panah dan titik navigasi. Semua halaman boleh dimatikan; tombol Settings tetap tersedia. Music menghentikan layanan medianya, Focus dijeda, pengingat Water/Tasks tidak ditampilkan dan Clipboard berhenti mengumpulkan riwayat saat fiturnya mati. Data tetap tersimpan. Hentikan rekaman sebelum menonaktifkan Capture.
 - Di tab **Context**, preview clipboard, kontrol mikrofon, indikator download dan mode minimal saat bermain game dapat diatur satu per satu. Di **Clipboard**, atur pengumpulan riwayat dan masa simpan; item pin tetap disimpan. **← / →** mengganti tab; **Tab**, **Space**, **Enter**, **Esc** mengoperasikan pengaturan melalui keyboard.
 
-- Idle mascot: dua mata oval sesekali menggantikan jam saat notch tertutup, melirik dan berkedip selama tujuh detik. Hover/notifikasi menghentikannya; nonaktifkan melalui Luma Mascot di tray. Tidak aktif pada mode garis browser atau saat merekam layar.
+- Idle mascot: dua mata oval sesekali menggantikan jam saat notch tertutup, melirik dan berkedip selama tujuh detik. Jam bergulir ke atas saat mata masuk dari bawah; saat kembali, mata turun dan jam masuk dari atas (380 ms). Hover/notifikasi menghentikannya; nonaktifkan melalui Animated eyes di Settings atau Luma Mascot di tray. Tidak aktif pada mode garis browser atau saat merekam layar.
 
 - Notifikasi USB dan drive dipasang/dilepas di notch; drive menampilkan hurufnya. Event berulang disaring dan burst digabung selama 900 ms. Perangkat yang sudah terpasang saat startup tidak memunculkan popup. Menggunakan [notifikasi perangkat Windows](https://learn.microsoft.com/en-us/windows/win32/devio/registering-for-device-notification), tanpa polling perangkat.
 

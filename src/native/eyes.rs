@@ -1,6 +1,8 @@
 use std::time::{Duration, Instant};
 
 pub const LENGTH: f32 = 7.0;
+pub const ROLL_SECONDS: f32 = 0.38;
+const ROW_HEIGHT: f32 = 30.0;
 pub struct Eyes {
     pub start: Option<Instant>,
     pub due: Instant,
@@ -39,7 +41,8 @@ impl Eyes {
     }
 }
 pub struct Pose {
-    pub alpha: f32,
+    pub clock_y: f32,
+    pub eyes_y: f32,
     pub x: f32,
     pub height: f32,
 }
@@ -48,7 +51,7 @@ fn smooth(t: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 pub fn pose(t: f32) -> Pose {
-    let alpha = smooth(t / 0.4) * smooth((LENGTH - t) / 0.5);
+    let progress = smooth(t / ROLL_SECONDS) * smooth((LENGTH - t) / ROLL_SECONDS);
     let x = 5.0 * smooth((t - 0.8) / 0.45) - 10.0 * smooth((t - 2.5) / 0.5)
         + 5.0 * smooth((t - 4.6) / 0.5);
     let mut blink: f32 = 0.0;
@@ -57,7 +60,8 @@ pub fn pose(t: f32) -> Pose {
         blink = blink.max(smooth(1.0 - d / 0.12));
     }
     Pose {
-        alpha,
+        clock_y: -ROW_HEIGHT * progress,
+        eyes_y: ROW_HEIGHT * (1.0 - progress),
         x,
         height: 15.0 - 13.5 * blink,
     }
@@ -79,17 +83,39 @@ mod tests {
         assert!(eyes.start.is_none());
     }
     #[test]
-    fn smooth_looks_blinks_and_fades() {
-        assert_eq!(pose(0.0).alpha, 0.0);
-        assert_eq!(pose(LENGTH).alpha, 0.0);
+    fn smooth_looks_and_blinks() {
         assert!(pose(1.5).x > 4.9);
         assert!(pose(3.3).x < -4.9);
         assert!(pose(1.9).height < 2.0);
         assert!(pose(2.2).height > 14.0);
         for i in 0..700 {
             let p = pose(i as f32 / 100.0);
-            assert!((0.0..=1.0).contains(&p.alpha));
             assert!((1.4..=15.1).contains(&p.height));
+        }
+    }
+    #[test]
+    fn clock_and_eyes_roll_as_adjacent_rows_and_return_without_a_jump() {
+        for t in [0.0, LENGTH] {
+            let p = pose(t);
+            assert_eq!(p.clock_y, 0.0);
+            assert_eq!(p.eyes_y, ROW_HEIGHT);
+        }
+        for t in [ROLL_SECONDS, 3.0, LENGTH - ROLL_SECONDS] {
+            let p = pose(t);
+            assert!((p.clock_y + ROW_HEIGHT).abs() < 0.0001);
+            assert!(p.eyes_y.abs() < 0.0001);
+        }
+        let mut previous = pose(0.0);
+        for i in 1..=100 {
+            let t = ROLL_SECONDS * i as f32 / 100.0;
+            let entering = pose(t);
+            let leaving = pose(LENGTH - t);
+            assert!(entering.clock_y <= previous.clock_y);
+            assert!((entering.clock_y - previous.clock_y).abs() < 0.5);
+            assert!((entering.eyes_y - entering.clock_y - ROW_HEIGHT).abs() < 0.0001);
+            assert!((entering.clock_y - leaving.clock_y).abs() < 0.0001);
+            assert!((entering.eyes_y - leaving.eyes_y).abs() < 0.0001);
+            previous = entering;
         }
     }
 }

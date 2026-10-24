@@ -98,6 +98,19 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
             .as_ref()
             .unwrap()
             .save_png(&root.join("screenshots/eyes-looking.png"))?;
+        for (name, seconds) in [
+            ("eyes-roll-in", eyes::ROLL_SECONDS / 2.0),
+            ("eyes-roll-out", eyes::LENGTH - eyes::ROLL_SECONDS / 2.0),
+        ] {
+            a.eyes.start = Some(Instant::now() - Duration::from_secs_f32(seconds));
+            let pose = a.eyes.pose().unwrap();
+            assert!((pose.clock_y + 15.0).abs() < 1.0 && (pose.eyes_y - 15.0).abs() < 1.0);
+            a.draw();
+            a.renderer
+                .as_ref()
+                .unwrap()
+                .save_png(&root.join(format!("screenshots/{name}.png")))?;
+        }
         a.eyes.start = Some(Instant::now() - Duration::from_millis(1900));
         a.draw();
         a.renderer
@@ -113,7 +126,7 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
         assert!(a.eyes.start.is_none() && !a.frame_clock.active());
         a.synthetic_input = synthetic;
         results.push(
-            "PASS idle oval eyes look, blink, yield to hover and stop rendering after their cycle"
+            "PASS idle eyes roll vertically from/to the clock, look, blink, yield to hover and stop their frame timer"
                 .into(),
         );
         let synthetic = a.synthetic_input;

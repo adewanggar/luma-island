@@ -44,6 +44,51 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
         a.animation_tick();
         assert!(a.hover_buttons.is_empty() && !a.frame_clock.active());
         results.push("PASS subtle button hover zoom eases in/out and stops its frame timer".into());
+        let previous_media = a.media.clone();
+        a.media.playing = true;
+        for (name, seconds) in [("music-bars-a", 0.2), ("music-bars-b", 0.47)] {
+            a.visualizer_started = Instant::now() - Duration::from_secs_f64(seconds);
+            a.draw();
+            assert!(a.visualizer_visible() && a.frame_clock.active());
+            a.renderer
+                .as_ref()
+                .unwrap()
+                .save_png(&root.join(format!("screenshots/{name}.png")))?;
+        }
+        a.animation_tick();
+        assert!(a.frame_clock.active());
+        a.media.playing = false;
+        a.animation_tick();
+        assert!(!a.frame_clock.active());
+        results.push(
+            "PASS playing music animates the header bars and pause stops the animation timer"
+                .into(),
+        );
+        a.media.playing = true;
+        a.expanded = false;
+        a.draw();
+        assert!(a.visualizer_visible() && a.frame_clock.active());
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join("screenshots/music-bars-closed.png"))?;
+        a.browser_active = true;
+        a.animation_tick();
+        assert!(!a.visualizer_visible() && !a.frame_clock.active());
+        a.browser_active = false;
+        a.draw();
+        assert!(a.frame_clock.active());
+        a.fullscreen = true;
+        a.animation_tick();
+        assert!(!a.frame_clock.active());
+        a.fullscreen = false;
+        a.state.pages[0] = false;
+        a.animation_tick();
+        assert!(!a.visualizer_visible() && !a.frame_clock.active());
+        a.state.pages[0] = true;
+        a.media = previous_media;
+        a.animation_tick();
+        results.push("PASS collapsed music bars animate, resume after visibility changes and stop when minimal, hidden or disabled".into());
         let synthetic = a.synthetic_input;
         a.synthetic_input = false;
         a.expanded = false;

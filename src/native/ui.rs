@@ -456,17 +456,7 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
             {
                 r.ellipse(w - 23.0, 12.0, 6.0, 6.0, if mic.muted { RED } else { MINT });
             } else if a.media.playing {
-                for i in 0..5 {
-                    r.round_rect(
-                        122.0 + i as f32 * 3.5,
-                        10.0 + (i % 3) as f32,
-                        2.0,
-                        10.0 - (i % 3) as f32 * 2.0,
-                        1.0,
-                        MINT,
-                        None,
-                    );
-                }
+                music_bars(a, r, 122.0, 15.0, 2.0, 3.5);
             }
         }
         shared_header(a, r, w);
@@ -789,20 +779,31 @@ unsafe fn shared_header(a: &App, r: &mut Renderer, width: f32) {
             WHITE,
         );
     } else if a.media.playing && pose.progress > 0.8 {
-        let right = (640.0 - width) / 2.0 + 388.0;
-        for i in 0..5 {
-            r.round_rect(
-                right + i as f32 * 3.2,
-                11.0 + (i % 3) as f32,
-                1.8,
-                12.0 - (i % 3) as f32 * 2.0,
-                0.9,
-                MINT,
-                None,
-            );
-        }
+        let right = (640.0 - width) / 2.0
+            + if a.settings.is_some() {
+                width - 32.0
+            } else {
+                388.0
+            };
+        music_bars(a, r, right, 17.0, 1.8, 3.2);
     }
     r.ox = old;
+}
+unsafe fn music_bars(a: &App, r: &Renderer, x: f32, center_y: f32, width: f32, spacing: f32) {
+    for (i, height) in visualizer::heights(a.visualizer_started.elapsed().as_secs_f64())
+        .into_iter()
+        .enumerate()
+    {
+        r.round_rect(
+            x + i as f32 * spacing,
+            center_y - height / 2.0,
+            width,
+            height,
+            width / 2.0,
+            MINT,
+            None,
+        );
+    }
 }
 unsafe fn page(a: &mut App, r: &mut Renderer, p: usize, offset: f32, interactive: bool) {
     let hits = a.hits.len();

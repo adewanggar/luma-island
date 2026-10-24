@@ -19,6 +19,7 @@ mod pixels;
 mod settings;
 mod todo;
 mod ui;
+mod visualizer;
 use chrono::{Local, Timelike};
 use graphics::*;
 use media::*;
@@ -188,6 +189,7 @@ pub struct App {
     pub store: Store,
     pub focus: FocusTimer,
     pub media: MediaState,
+    pub visualizer_started: Instant,
     pub worker: Option<MediaWorker>,
     pub renderer: Option<Renderer>,
     pub hits: Vec<Hit>,
@@ -272,6 +274,7 @@ impl App {
             store,
             focus: FocusTimer::default(),
             media: MediaState::default(),
+            visualizer_started: Instant::now(),
             worker: None,
             renderer: Some(renderer),
             hits: Vec::new(),
@@ -433,6 +436,9 @@ impl App {
         }
     }
     pub unsafe fn draw(&mut self) {
+        if self.visualizer_visible() {
+            self.animate();
+        }
         if let Some(mut renderer) = self.renderer.take() {
             ui::draw(self, &mut renderer);
             renderer.present(self.hwnd, self.left);
@@ -1164,6 +1170,20 @@ impl App {
             self.draw();
         }
     }
+    fn visualizer_visible(&self) -> bool {
+        self.state.pages[0]
+            && self.media.playing
+            && !self.fullscreen
+            && !self.capture.recording()
+            && !self.capture.busy
+            && !self.capture.selecting
+            && self.launcher.is_none()
+            && self.peek.is_none()
+            && (self.expanded
+                || (!self.compact()
+                    && self.eyes.start.is_none()
+                    && (!self.state.context_feature(1) || self.context.microphone.is_none())))
+    }
     fn eyes_eligible(&self) -> bool {
         self.state.mascot
             && self.settings.is_none()
@@ -1309,6 +1329,7 @@ impl App {
             && is_fullscreen(self.hwnd);
         if fullscreen != self.fullscreen && !self.capture.busy && !self.capture.selecting {
             self.fullscreen = fullscreen;
+            redraw = true;
             ShowWindow(
                 self.hwnd,
                 if fullscreen {
@@ -1387,6 +1408,7 @@ impl App {
                 }
             }
         }
+        active |= self.visualizer_visible();
         self.draw();
         if !active && self.closing.is_none() {
             self.frame_clock.stop();
@@ -1477,7 +1499,7 @@ impl App {
                 self.draw();
             }
             103 => {
-                MessageBoxW(self.hwnd,wide("Luma 1.6.1\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
+                MessageBoxW(self.hwnd,wide("Luma 1.6.2\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
             }
             104 => {
                 PostMessageW(self.hwnd, WM_CLOSE, 0, 0);

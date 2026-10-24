@@ -2,6 +2,8 @@
 
 Desktop notch untuk Windows, dibangun ulang memakai **Rust dan API Windows native** berdasarkan analisis MCP REA + Ghidra terhadap aplikasi referensi. Nama, ikon, dan ilustrasi kini memakai identitas **Luma**. Source utama ada di `src/native`; runtime aplikasi tidak memakai WPF, .NET, Electron, atau WebView.
 
+Panduan untuk memakai kembali gaya UI dan animasinya di aplikasi lain: [DESIGN.MD](DESIGN.MD).
+
 ## Jalankan
 
 - Installer: `dist/LumaSetup.exe`, pemasangan per pengguna tanpa administrator.

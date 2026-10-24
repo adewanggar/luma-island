@@ -503,7 +503,16 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
         );
     }
     let page_clip = r.save();
-    r.clip(left, 32.0, w, 120.0);
+    r.clip(
+        left,
+        32.0,
+        w,
+        if a.water_editor.is_some() {
+            132.0
+        } else {
+            120.0
+        },
+    );
     if pages.is_empty() {
     } else if let Some(t) = &a.transition {
         let progress = easing(t.start.elapsed().as_secs_f32() / 0.34);
@@ -516,6 +525,11 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
     }
     r.restore(page_clip);
     r.ox = left;
+    if a.water_editor.is_some() {
+        shared_header(a, r, w);
+        r.restore(clip);
+        return;
+    }
     if pages.len() > 1 {
         button(
             a,
@@ -658,8 +672,7 @@ unsafe fn header(a: &App, r: &mut Renderer) {
         (pose.battery_x - 9.0 - r.ox - 14.0).clamp(0.0, 124.0),
         25.0,
     );
-    r.image("brand", 16.0, 8.0, 18.0, 18.0, 5.0);
-    r.text("Luma", 39.0, 7.0, 46.0, 13.0, true, WHITE);
+    r.text("Luma", 18.0, 7.0, 70.0, 13.0, true, WHITE);
     r.centered_text(
         if !a.state.pages.iter().any(|on| *on) {
             "Home"
@@ -1043,7 +1056,117 @@ unsafe fn focus(a: &mut App, r: &mut Renderer) {
     );
 }
 
+unsafe fn inline_water(a: &mut App, r: &mut Renderer) {
+    let editor = a.water_editor.as_ref().unwrap();
+    for (i, label) in [
+        "Bottle · ml",
+        "Daily goal · ml",
+        "Reminders from · hour",
+        "Until · hour",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let x = 36.0 + (i % 2) as f32 * 184.0;
+        let y = 34.0 + (i / 2) as f32 * 41.0;
+        let focused = editor.field == i;
+        let field = &editor.fields[i];
+        r.text(label, x, y, 160.0, 9.0, false, DIM);
+        r.line(
+            x,
+            y + 35.0,
+            x + 156.0,
+            y + 35.0,
+            if focused { MINT } else { EDGE },
+            1.0,
+        );
+        let selection = field.range();
+        if focused && !selection.is_empty() {
+            let left = r.text_width(
+                &field.chars[..selection.start].iter().collect::<String>(),
+                13.0,
+                false,
+            );
+            let right = r.text_width(
+                &field.chars[..selection.end].iter().collect::<String>(),
+                13.0,
+                false,
+            );
+            r.rect(x + left, y + 16.0, right - left, 18.0, 0xff315f57);
+        }
+        r.text(&field.text(), x, y + 15.0, 150.0, 13.0, false, WHITE);
+        if focused && (a.preview || editor.blink.elapsed().as_millis() % 1000 < 500) {
+            let caret = r.text_width(
+                &field.chars[..field.cursor].iter().collect::<String>(),
+                13.0,
+                false,
+            );
+            r.rect(x + caret, y + 17.0, 1.0, 16.0, MINT);
+        }
+        a.hits.push(Hit {
+            x: r.ox + x,
+            y: y + 13.0,
+            w: 156.0,
+            h: 25.0,
+            action: Action::WaterField(i),
+        });
+    }
+    let reset = editor.reset;
+    if !editor.error.is_empty() {
+        r.text(
+            &editor.error,
+            36.0,
+            113.0,
+            350.0,
+            8.5,
+            false,
+            if reset { DIM } else { RED },
+        );
+    }
+    button(
+        a,
+        r,
+        if reset {
+            "Confirm reset"
+        } else {
+            "Reset today"
+        },
+        30.0,
+        132.0,
+        112.0,
+        24.0,
+        0,
+        Action::WaterReset,
+    );
+    button(
+        a,
+        r,
+        "Cancel",
+        220.0,
+        132.0,
+        70.0,
+        24.0,
+        0,
+        Action::WaterCancel,
+    );
+    button(
+        a,
+        r,
+        "Save",
+        302.0,
+        132.0,
+        74.0,
+        24.0,
+        0xff245c4b,
+        Action::WaterSave,
+    );
+}
+
 unsafe fn water(a: &mut App, r: &mut Renderer) {
+    if a.water_editor.is_some() {
+        inline_water(a, r);
+        return;
+    }
     let ml = a.state.water_today();
     let f = (ml as f32 / a.state.goal_ml as f32).min(1.0);
 
@@ -1194,7 +1317,7 @@ unsafe fn water(a: &mut App, r: &mut Renderer) {
 
 unsafe fn shelf(a: &mut App, r: &mut Renderer) {
     if a.state.shelf.is_empty() {
-        r.image("brand", 30.0, 55.0, 38.0, 38.0, 9.0);
+        r.text("↗", 36.0, 53.0, 36.0, 27.0, false, MINT);
         r.text("Drop files here", 80.0, 49.0, 215.0, 14.0, true, WHITE);
         r.text(
             "Drag out or click to open.",
@@ -1866,18 +1989,36 @@ unsafe fn lyrics(a: &mut App, r: &mut Renderer) {
             y: 10.0,
             w: 240.0,
             h: 115.0,
-            action: Action::ToggleLyrics,
+            action: Action::LyricsRetry,
         });
         return;
     }
-    let current = a
-        .media
-        .lyrics
-        .iter()
-        .rposition(|l| l.millis <= a.media.position())
-        .unwrap_or(0);
-    let start = (current as i32 - 1 + a.lyric_scroll).max(0) as usize;
-    for row in 0..5 {
+    let current = if a.media.lyrics_synced {
+        a.media
+            .lyrics
+            .iter()
+            .rposition(|l| l.millis <= a.media.position())
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    let start = if a.media.lyrics_synced {
+        (current as i32 - 1 + a.lyric_scroll).max(0) as usize
+    } else {
+        a.lyric_scroll.max(0) as usize
+    };
+    if !a.media.lyrics_synced {
+        r.text(
+            "Unsynced lyrics · scroll to read",
+            265.0,
+            148.0,
+            233.0,
+            8.0,
+            false,
+            DIM,
+        );
+    }
+    for row in 0..if a.media.lyrics_synced { 5 } else { 4 } {
         let i = start + row;
         if i >= a.media.lyrics.len() {
             break;
@@ -1889,15 +2030,21 @@ unsafe fn lyrics(a: &mut App, r: &mut Renderer) {
             230.0,
             15.0,
             true,
-            if i == current { WHITE } else { 0xff686876 },
+            if !a.media.lyrics_synced || i == current {
+                WHITE
+            } else {
+                0xff686876
+            },
         );
-        a.hits.push(Hit {
-            x: r.ox + 263.0,
-            y: 36.0 + row as f32 * 23.0,
-            w: 236.0,
-            h: 23.0,
-            action: Action::Lyric(i),
-        });
+        if a.media.lyrics_synced {
+            a.hits.push(Hit {
+                x: r.ox + 263.0,
+                y: 36.0 + row as f32 * 23.0,
+                w: 236.0,
+                h: 23.0,
+                action: Action::Lyric(i),
+            });
+        }
     }
 }
 

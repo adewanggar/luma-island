@@ -11,6 +11,7 @@ mod eyes;
 mod foreground;
 mod graphics;
 mod launcher;
+mod lyrics;
 mod media;
 mod model;
 mod motion;
@@ -20,6 +21,7 @@ mod settings;
 mod todo;
 mod ui;
 mod visualizer;
+mod water;
 use chrono::{Local, Timelike};
 use graphics::*;
 use media::*;
@@ -109,6 +111,7 @@ pub enum Action {
     MediaNext,
     Seek,
     ToggleLyrics,
+    LyricsRetry,
     Lyric(usize),
     FocusToggle,
     FocusReset,
@@ -116,6 +119,10 @@ pub enum Action {
     FocusWork,
     Drink,
     WaterSettings,
+    WaterField(usize),
+    WaterSave,
+    WaterCancel,
+    WaterReset,
     WaterToggle,
     WaterView,
     TodoAdd,
@@ -202,6 +209,7 @@ pub struct App {
     pub peek: Option<Peek>,
     pub shelf_scroll: usize,
     pub todo_scroll: usize,
+    pub water_editor: Option<water::Editor>,
     pub todo_editor: Option<todo::InlineEditor>,
     pub lyric_scroll: i32,
     pub hover: bool,
@@ -287,6 +295,7 @@ impl App {
             peek: None,
             shelf_scroll: 0,
             todo_scroll: 0,
+            water_editor: None,
             todo_editor: None,
             lyric_scroll: 0,
             hover: false,
@@ -510,6 +519,7 @@ impl App {
         if !self.dialog.is_null()
             || self.capture.selecting
             || self.capture.busy
+            || self.water_editor.is_some()
             || (self.page == 4 && self.todo_editor.is_some())
         {
             return;
@@ -537,7 +547,10 @@ impl App {
         self.draw();
     }
     pub unsafe fn navigate(&mut self, target: usize, direction: i32) {
-        if self.settings.is_some() || !self.state.pages[target % PAGE_COUNT] {
+        if self.water_editor.is_some()
+            || self.settings.is_some()
+            || !self.state.pages[target % PAGE_COUNT]
+        {
             return;
         }
         if self.launcher.take().is_some() {
@@ -646,6 +659,7 @@ impl App {
         if !self.dialog.is_null()
             || self.capture.selecting
             || self.capture.busy
+            || self.water_editor.is_some()
             || (self.page == 4 && self.todo_editor.is_some())
         {
             return;
@@ -755,6 +769,7 @@ impl App {
                 }
                 self.draw();
             }
+            Action::LyricsRetry => self.send(Command::Lyrics),
             Action::Lyric(i) => {
                 if let Some(l) = self.media.lyrics.get(i) {
                     self.send(Command::Seek(l.millis));
@@ -794,7 +809,11 @@ impl App {
                 self.water_view = !self.water_view;
                 self.draw();
             }
-            Action::WaterSettings => dialogs::water(self),
+            Action::WaterSettings => water::open(self),
+            Action::WaterField(field) => water::focus(self, field),
+            Action::WaterSave => water::save(self),
+            Action::WaterCancel => water::close(self),
+            Action::WaterReset => water::reset(self),
             Action::TodoAdd => todo::begin(self, None),
             Action::TodoEdit(i) => todo::begin(self, Some(i)),
             Action::TodoField(field) => todo::focus(self, field, x),
@@ -1094,6 +1113,7 @@ impl App {
             || self.capture.busy
             || self.capture.selecting
             || !self.dialog.is_null()
+            || self.water_editor.is_some()
         {
             if self
                 .peek
@@ -1277,7 +1297,10 @@ impl App {
                 false,
             );
         }
-        if self.dialog.is_null() && !(self.page == 4 && self.todo_editor.is_some()) {
+        if self.dialog.is_null()
+            && self.water_editor.is_none()
+            && !(self.page == 4 && self.todo_editor.is_some())
+        {
             if let Some(i) = self.state.todos.iter().position(|t| {
                 self.state.pages[4]
                     && t.done_at.is_none()
@@ -1381,6 +1404,7 @@ impl App {
         if !self.dialog.is_null()
             || self.settings.as_ref().is_some_and(|s| !s.closing)
             || self.launcher.as_ref().is_some_and(|s| !s.closing)
+            || self.water_editor.is_some()
             || (self.page == 4 && self.todo_editor.is_some())
         {
             self.closing = None;
@@ -1530,7 +1554,7 @@ impl App {
                 self.draw();
             }
             103 => {
-                MessageBoxW(self.hwnd,wide("Luma 1.6.5\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
+                MessageBoxW(self.hwnd,wide("Luma 1.7.0\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
             }
             104 => {
                 PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
@@ -1740,7 +1764,10 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                 } else if w == 4 {
                     a.sample_network();
                 } else if w == 3 {
-                    if a.launcher.is_some() || (a.page == 4 && a.todo_editor.is_some()) {
+                    if a.launcher.is_some()
+                        || a.water_editor.is_some()
+                        || (a.page == 4 && a.todo_editor.is_some())
+                    {
                         a.draw();
                     } else {
                         KillTimer(a.hwnd, 3);
@@ -1910,7 +1937,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                 if a.settings.is_some() {
                     return;
                 }
-                if a.launcher.is_some() {
+                if a.water_editor.is_some() {
+                    water::character(a, w as u16);
+                } else if a.launcher.is_some() {
                     launcher::character(a, w as u16);
                 } else {
                     todo::character(a, w as u16);
@@ -1925,7 +1954,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                     launcher::key(a, w as u16);
                     return;
                 }
-                if !todo::key(a, w as u16) {
+                if !water::key(a, w as u16) && !todo::key(a, w as u16) {
                     match w as u16 {
                         VK_LEFT => a.step_page(-1),
                         VK_RIGHT => a.step_page(1),
@@ -2139,6 +2168,16 @@ unsafe fn run() -> Result<(), String> {
     }
     if args.iter().any(|s| s == "--media-check") {
         return diagnostics::media_check();
+    }
+    if args.iter().any(|s| s == "--lyrics-live-check") {
+        let root = Store::new().root;
+        std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+        let results = std::thread::spawn(lyrics::live_check)
+            .join()
+            .map_err(|_| "Lyrics check failed")??;
+        std::fs::write(root.join("lyrics-live-results.txt"), results.join("\n"))
+            .map_err(|e| e.to_string())?;
+        return Ok(());
     }
     let preview = args
         .iter()

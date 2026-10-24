@@ -1,4 +1,4 @@
-# Luma 1.6.5
+# Luma 1.7.0
 
 Desktop notch untuk Windows, dibangun ulang memakai **Rust dan API Windows native** berdasarkan analisis MCP REA + Ghidra terhadap aplikasi referensi. Nama, ikon, dan ilustrasi kini memakai identitas **Luma**. Source utama ada di `src/native`; runtime aplikasi tidak memakai WPF, .NET, Electron, atau WebView.
 
@@ -7,6 +7,8 @@ Desktop notch untuk Windows, dibangun ulang memakai **Rust dan API Windows nativ
 - Installer: `dist/LumaSetup.exe`, pemasangan per pengguna tanpa administrator.
 - Portable: `dist/Luma/Luma.exe`; tidak memerlukan runtime .NET terpisah.
 - Windows 10 1809 atau lebih baru / Windows 11 x64.
+
+Installer mendeteksi versi Luma yang sudah terpasang: versi baru memakai alur **Update**, versi yang sama **Reinstall**, dan paket yang lebih lama diberi label **Install older version**. Nomor versi lama dan versi paket terlihat sebelum pemasangan. Update memakai folder instalasi sebelumnya dan mempertahankan data serta preferensi. Tutup Luma sebelum melanjutkan pembaruan.
 
 Tutup versi WPF lama sebelum menggunakan Luma. Build lama diarsipkan di `analysis/legacy-releases`; prototipe C# ada di `analysis/wpf-prototype` dan bukan produk yang dikemas saat ini.
 
@@ -64,9 +66,9 @@ Mikrofon diperiksa di worker setiap dua detik; download menggunakan notifikasi p
 
 - Notifikasi USB dan drive dipasang/dilepas di notch; drive menampilkan hurufnya. Event berulang disaring dan burst digabung selama 900 ms. Perangkat yang sudah terpasang saat startup tidak memunculkan popup. Menggunakan [notifikasi perangkat Windows](https://learn.microsoft.com/en-us/windows/win32/devio/registering-for-device-notification), tanpa polling perangkat.
 
-- Musik Windows SMTC: judul, artis, sampul, play/pause, previous/next, seek, dan panel lirik LRCLIB.
+- Musik Windows SMTC: judul, artis, sampul, play/pause, previous/next, seek, dan panel lirik LRCLIB. Pencarian YouTube memisahkan artis/judul dari nama kanal dan menghapus label seperti Official Music Video. Versi lagu dan durasi membantu memilih hasil. Lirik tanpa timestamp tetap bisa dibaca dengan scroll; hanya lirik bertimestamp yang dapat dipakai untuk seek. Gangguan koneksi dan layanan sibuk memiliki pesan terpisah dengan klik untuk mencoba lagi. Pencarian berjalan di worker tersendiri agar kontrol musik tetap merespons.
 - Pomodoro: 25 menit fokus, 5 menit jeda pendek, 15 menit jeda panjang setelah empat sesi; pause, reset dan bunyi akhir.
-- Air minum: botol, target harian, jam pengingat, catatan, progres, grafik per jam dan snooze. Default 500 ml / 2000 ml / 08:00–17:00.
+- Air minum: botol, target harian, jam pengingat, catatan, progres, grafik per jam dan snooze. **Settings** di halaman Water membuka formulir di dalam notch, dengan Save/Cancel, Tab, Enter, Esc, validasi dan konfirmasi reset catatan hari ini. Default 500 ml / 2000 ml / 08:00–17:00.
 - Shelf: drop file/folder, buka, drag keluar, hapus referensi dan clear. Penghapusan referensi tidak menghapus file aslinya.
 - Tugas: tambah dan edit langsung di dalam notch, kolom judul dan pengingat, Save/Cancel, selesai, hapus lewat klik kanan serta jumlah selesai hari ini. Mendukung Tab, Enter, Escape, panah, Home/End, seleksi, Unicode dan clipboard Ctrl+A/C/X/V. Notch tetap terbuka saat mengisi formulir.
 - Clipboard: halaman keenam menyimpan teks Unicode, URL, serta gambar yang disalin selama Luma berjalan. Klik baris untuk menyalin ulang, bintang untuk pin/unpin, dan × untuk menghapus satu item. Roda mouse menggulir daftar. Maksimal 100 item dengan 25 pin; gambar tersimpan di disk dan hanya tiga thumbnail yang di-cache.
@@ -93,7 +95,9 @@ python analysis/probe_motion.py
 python analysis/benchmark_native.py
 ```
 
-Installer memakai Inno Setup dari `tools/innosetup/tools/ISCC.exe` atau PATH. `test.ps1` menjalankan unit test Rust, render tujuh halaman, antrean transisi, hover, penyimpanan, editor tugas, pengaturan air Win32, kontrol clipboard/capture dan integrasi media melalui audio lokal senyap. PNG dan MP4 diuji lewat encoder/decoder native, termasuk rekaman pendek area desktop. Uji clipboard menyalin fixture sementara dan memulihkan format sebelumnya; bila semua format tidak dapat dipertahankan, uji tersebut dilewati tanpa mengubah clipboard. Probe kontrol memerlukan Python dan Pillow; benchmark memerlukan `psutil`. Probe gerakan memindahkan pointer sebentar pada jendela uji dan mengembalikannya jika pengguna tidak memindahkannya sendiri.
+Installer memakai Inno Setup dari `tools/innosetup/tools/ISCC.exe` atau PATH. `test.ps1` menjalankan unit test Rust, render tujuh halaman, antrean transisi, hover, penyimpanan, editor tugas dan air di notch, kontrol clipboard/capture dan integrasi media melalui audio lokal senyap. PNG dan MP4 diuji lewat encoder/decoder native, termasuk rekaman pendek area desktop. Uji clipboard menyalin fixture sementara dan memulihkan format sebelumnya; bila semua format tidak dapat dipertahankan, uji tersebut dilewati tanpa mengubah clipboard. Probe kontrol memerlukan Python dan Pillow; benchmark memerlukan `psutil`. Probe gerakan memindahkan pointer sebentar pada jendela uji dan mengembalikannya jika pengguna tidak memindahkannya sendiri.
+
+`python analysis/native_installer_probe.py analysis/luma-installer-verification` menguji clean install, upgrade, reinstall dan paket versi lama dengan AppId serta folder fixture sendiri, tanpa mengubah instalasi, startup atau shortcut Luma pengguna. `Luma.exe --lyrics-live-check` menguji pencarian LRCLIB untuk contoh MMG; jalankan dengan `LUMA_DATA` terpisah. Uji jaringan ini bergantung pada ketersediaan layanan, sehingga dipisahkan dari suite offline.
 
 Setiap folder `LUMA_DATA` memiliki single-instance guard sendiri agar pengujian tidak mengambil alih aplikasi pengguna. Probe kontrol menggunakan pesan input sintetis pada proses uji dengan `LUMA_SYNTHETIC_INPUT=1`, tanpa menangkap atau memindahkan pointer sistem.
 
@@ -107,7 +111,7 @@ Repository Git memuat source, aset, skrip dan laporan. Paket di `dist`, toolchai
 
 Ikon aplikasi, tray, installer dan ilustrasi musik dibuat menggunakan skill **imagegen**. Berkas asli dan prompt final lengkap disimpan di [assets/README.md](assets/README.md). Aset final tertanam dalam executable.
 
-Luma merupakan implementasi independen, **belum identik 100%** dengan aplikasi referensi. Algoritma tegukan/refill dan jadwal air asli belum dipulihkan seluruhnya; Drink menambahkan satu ukuran botol. Ikon shelf memakai simbol file/folder, belum thumbnail gambar. Baterai headset Bluetooth dan watcher koneksi perangkat audio belum dipindahkan ke versi Rust. Lirik daring, previous/next pada berbagai pemutar, drag keluar lintas aplikasi, brightness, startup login dan konfigurasi multi-monitor masih memerlukan pengujian perangkat nyata tambahan. Editor tugas digambar di dalam notch; pengaturan air memakai dialog Windows native. Tampilan tidak diklaim identik piksel demi piksel.
+Luma merupakan implementasi independen, **belum identik 100%** dengan aplikasi referensi. Algoritma tegukan/refill dan jadwal air asli belum dipulihkan seluruhnya; Drink menambahkan satu ukuran botol. Ikon shelf memakai simbol file/folder, belum thumbnail gambar. Baterai headset Bluetooth dan watcher koneksi perangkat audio belum dipindahkan ke versi Rust. Ketersediaan lirik bergantung pada metadata pemutar dan katalog LRCLIB. Previous/next pada berbagai pemutar, drag keluar lintas aplikasi, brightness, startup login dan konfigurasi multi-monitor masih memerlukan pengujian perangkat nyata tambahan. Editor tugas dan pengaturan air digambar di dalam notch. Tampilan tidak diklaim identik piksel demi piksel.
 
 ## Atribusi dan bukti
 

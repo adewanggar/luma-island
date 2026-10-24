@@ -89,6 +89,11 @@ pub unsafe fn open(a: &mut App) {
     if a.capture.busy || a.capture.selecting {
         return;
     }
+    if let Some(editor) = &mut a.water_editor {
+        editor.error = "Save or cancel Water settings first.".into();
+        a.draw();
+        return;
+    }
     if let Some(editor) = &mut a.todo_editor {
         editor.error = "Save or cancel this task before opening Settings.".into();
         a.draw();

@@ -24,7 +24,36 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
             .save_png(&root.join(format!("screenshots/{name}.png")))?;
         results.push(format!("PASS native render {name}"));
     }
+    a.page = 2;
+    water::open(a);
+    a.renderer
+        .as_ref()
+        .unwrap()
+        .save_png(&root.join("screenshots/water-settings.png"))?;
+    water::close(a);
+    a.closing = None;
     if workflow {
+        a.page = 2;
+        a.hover = false;
+        water::open(a);
+        a.closing = Some(Instant::now() - Duration::from_secs(1));
+        a.animation_tick();
+        assert!(a.expanded && a.closing.is_none() && a.dialog.is_null());
+        a.navigate(3, 1);
+        assert_eq!(a.page, 2);
+        assert!(a
+            .hits
+            .iter()
+            .any(|h| h.action == Action::WaterSave && h.y + h.h <= ui::OPEN_HEIGHT));
+        let previous = a.state.clone();
+        a.water_editor.as_mut().unwrap().fields[0] = todo::TextField::new("99");
+        water::save(a);
+        assert!(a.water_editor.is_some() && !a.water_editor.as_ref().unwrap().error.is_empty());
+        assert_eq!(a.state.bottle_ml, previous.bottle_ml);
+        water::close(a);
+        assert_eq!(a.state.bottle_ml, previous.bottle_ml);
+        a.closing = None;
+        results.push("PASS inline Water settings hold the notch open, prevent navigation, validate and cancel without a popup".into());
         a.page = 0;
         a.expanded = true;
         a.set_button_hover(Some(Action::MediaPlay));

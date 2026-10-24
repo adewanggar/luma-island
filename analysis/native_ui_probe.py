@@ -151,12 +151,20 @@ try:
     click(306,155)
     time.sleep(.4)
     click(264, 111)
-    dialog = find('Water settings — Luma')
-    for field, value in [(110, '450'), (111, '2500'), (112, '8'), (113, '18')]:
-        set_text(dialog, field, value)
-    send(dialog, 0x111, 201)
+    assert not u.FindWindowW(None, 'Water settings — Luma')
+    type_inline('99')
+    send(hwnd,0x100,0x0D)
+    assert state()['BottleMl'] != 99
+    send(hwnd,0x100,0x1B)
+    click(264,111)
+    send(hwnd,0x2A3);time.sleep(.5)
+    for index, value in enumerate(['450','2500','8','18']):
+        if index: send(hwnd,0x100,0x09)
+        type_inline(value)
+    click(450,143)
     assert state()['BottleMl'] == 450 and state()['GoalMl'] == 2500
-    results.append('PASS native water settings controls and persistence')
+    assert state()['StartHour'] == 8 and state()['EndHour'] == 18
+    results.append('PASS Water settings edit, Tab, validation, Escape, pointer leave and Save inside the notch')
     hover()
     click(185, 111)
     assert state()['Water'][-1]['Ml'] == 450

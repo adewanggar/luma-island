@@ -24,3 +24,4 @@ analysis/rebuilt-*/
 !/analysis/native_settings_probe.py
 !/analysis/native_launcher_probe.py
 !/analysis/native_shelf_probe.py
+!/analysis/native_installer_probe.py

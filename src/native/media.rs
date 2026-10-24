@@ -1,4 +1,4 @@
-use crate::model::{parse_lrc, Lyric};
+use crate::{lyrics, model::Lyric};
 use std::{
     sync::{
         mpsc::{self, Receiver, Sender},
@@ -8,17 +8,14 @@ use std::{
     time::{Duration, Instant},
 };
 use windows::{
-    core::*,
-    Foundation::{TypedEventHandler, Uri},
-    Media::Control::*,
-    Storage::Streams::DataReader,
-    Web::Http::HttpClient,
+    core::*, Foundation::TypedEventHandler, Media::Control::*, Storage::Streams::DataReader,
 };
 
 #[derive(Clone)]
 pub struct MediaState {
     pub title: String,
     pub artist: String,
+    pub source_artist: String,
     pub duration: u64,
     pub position: u64,
     pub playing: bool,
@@ -26,6 +23,7 @@ pub struct MediaState {
     pub sampled: Instant,
     pub artwork: Option<Arc<Vec<u8>>>,
     pub lyrics: Vec<Lyric>,
+    pub lyrics_synced: bool,
     pub lyric_status: String,
 }
 impl Default for MediaState {
@@ -33,6 +31,7 @@ impl Default for MediaState {
         Self {
             title: "No media playing".into(),
             artist: "Your music, a little closer.".into(),
+            source_artist: String::new(),
             duration: 0,
             position: 0,
             playing: false,
@@ -40,6 +39,7 @@ impl Default for MediaState {
             sampled: Instant::now(),
             artwork: None,
             lyrics: Vec::new(),
+            lyrics_synced: false,
             lyric_status: "Open lyrics to search".into(),
         }
     }
@@ -63,6 +63,7 @@ pub enum Command {
     Next,
     Seek(u64),
     Lyrics,
+    LyricsReady(lyrics::Reply),
     Stop,
 }
 pub struct MediaWorker {
@@ -196,6 +197,7 @@ fn properties(
         state.title = "No media playing".into();
     }
     state.artist = p.Artist()?.to_string();
+    state.source_artist = state.artist.clone();
     let album = p.AlbumTitle()?.to_string();
     if !album.is_empty() {
         state.artist.push_str(" — ");
@@ -217,52 +219,38 @@ fn properties(
     timeline(session, state);
     Ok(())
 }
-fn fetch_lyrics(state: &mut MediaState) -> Result<()> {
+fn request_lyrics(
+    worker: &mut Option<lyrics::Worker>,
+    trigger: &Sender<Command>,
+    state: &mut MediaState,
+    key: &str,
+) {
     if !state.available {
-        state.lyric_status = "Lyrics not available".into();
-        return Ok(());
+        state.lyric_status = "Waiting for song information · retry".into();
+        return;
     }
-    let artist = state.artist.split(" — ").next().unwrap_or("");
-    let url = format!(
-        "https://lrclib.net/api/search?track_name={}&artist_name={}",
-        urlencoding::encode(&state.title),
-        urlencoding::encode(artist)
+    if worker.is_none() {
+        match lyrics::Worker::start(trigger.clone()) {
+            Ok(created) => *worker = Some(created),
+            Err(_) => {
+                state.lyric_status = "Could not start lyric search · retry".into();
+                return;
+            }
+        }
+    }
+    state.lyric_status = "Loading lyrics…".into();
+    worker.as_ref().unwrap().request(
+        key.to_owned(),
+        lyrics::Track {
+            title: state.title.clone(),
+            artist: if state.source_artist.is_empty() {
+                state.artist.split(" — ").next().unwrap_or("").into()
+            } else {
+                state.source_artist.clone()
+            },
+            duration: state.duration,
+        },
     );
-    let client = HttpClient::new()?;
-    let _ = client
-        .DefaultRequestHeaders()?
-        .TryAppendWithoutValidation(&HSTRING::from("User-Agent"), &HSTRING::from("Luma/1.1"));
-    let text = client
-        .GetStringAsync(&Uri::CreateUri(&HSTRING::from(url))?)?
-        .get()?
-        .to_string();
-    let values: Vec<serde_json::Value> = serde_json::from_str(&text).unwrap_or_default();
-    let best = values
-        .iter()
-        .filter(|x| x["syncedLyrics"].is_string())
-        .min_by_key(|x| {
-            ((x["duration"].as_f64().unwrap_or(0.0) * 1000.0 - state.duration as f64).abs()) as u64
-        });
-    state.lyrics = if let Some(best) = best {
-        parse_lrc(best["syncedLyrics"].as_str().unwrap_or(""))
-    } else {
-        values
-            .first()
-            .and_then(|x| x["plainLyrics"].as_str())
-            .unwrap_or("")
-            .lines()
-            .map(|s| Lyric {
-                millis: 0,
-                text: s.into(),
-            })
-            .collect()
-    };
-    state.lyric_status = if state.lyrics.is_empty() {
-        "Lyrics not available · click to retry".into()
-    } else {
-        String::new()
-    };
-    Ok(())
 }
 fn run(
     commands: Receiver<Command>,
@@ -280,10 +268,33 @@ fn run(
     let mut state = MediaState::default();
     let mut want_lyrics = false;
     let mut last_key = String::new();
+    let mut lyric_worker: Option<lyrics::Worker> = None;
     let _ = trigger.send(Command::Properties);
     while let Ok(command) = commands.recv() {
         if matches!(command, Command::Stop) {
             break;
+        }
+        if let Command::LyricsReady(reply) = command {
+            if reply.key == last_key && lyric_worker.as_ref().is_some_and(|w| w.current(&reply)) {
+                match reply.result {
+                    Ok(found) => {
+                        state.lyrics = found.lines;
+                        state.lyrics_synced = found.synced;
+                        state.lyric_status = if found.synced {
+                            String::new()
+                        } else {
+                            "Unsynced lyrics · scroll to read".into()
+                        };
+                    }
+                    Err(error) => {
+                        state.lyrics.clear();
+                        state.lyrics_synced = false;
+                        state.lyric_status = error.status().into();
+                    }
+                }
+                notify(&out, &state, hwnd);
+            }
+            continue;
         }
         let selected = manager.GetCurrentSession().ok();
         let changed = match (&binding, &selected) {
@@ -299,12 +310,37 @@ fn run(
             last_key.clear();
         }
         let Some(bound) = &binding else {
+            if let Some(worker) = &lyric_worker {
+                worker.cancel();
+            }
+            last_key.clear();
             state = MediaState::default();
             notify(&out, &state, hwnd);
             continue;
         };
         state.available = true;
         let s = &bound.session;
+        let mut track_changed = false;
+        if changed || matches!(command, Command::Properties | Command::Lyrics) {
+            let mut fresh = state.clone();
+            if properties(s, &mut fresh).is_err() {
+                state.lyric_status = "Waiting for song information · retry".into();
+                notify(&out, &state, hwnd);
+                continue;
+            }
+            state = fresh;
+            let key = format!("{}|{}", state.title, state.source_artist);
+            track_changed = key != last_key;
+            last_key = key;
+            if track_changed {
+                if let Some(worker) = &lyric_worker {
+                    worker.cancel();
+                }
+                state.lyrics.clear();
+                state.lyrics_synced = false;
+                state.lyric_status = "Open lyrics to search".into();
+            }
+        }
         match command {
             Command::Toggle => {
                 let _ = s.TryTogglePlayPauseAsync().and_then(|x| x.get());
@@ -322,25 +358,11 @@ fn run(
             }
             Command::Lyrics => {
                 want_lyrics = true;
-                state.lyric_status = "Loading lyrics…".into();
-                notify(&out, &state, hwnd);
-                if fetch_lyrics(&mut state).is_err() {
-                    state.lyric_status = "Lyrics not available · click to retry".into();
-                }
+                request_lyrics(&mut lyric_worker, &trigger, &mut state, &last_key);
             }
             Command::Properties => {
-                let old = last_key.clone();
-                properties(s, &mut state)?;
-                last_key = format!("{}|{}", state.title, state.artist);
-                if old != last_key {
-                    state.lyrics.clear();
-                    state.lyric_status = "Lyrics not available".into();
-                    if want_lyrics {
-                        notify(&out, &state, hwnd);
-                        if fetch_lyrics(&mut state).is_err() {
-                            state.lyric_status = "Lyrics not available · click to retry".into();
-                        }
-                    }
+                if track_changed && want_lyrics {
+                    request_lyrics(&mut lyric_worker, &trigger, &mut state, &last_key);
                 }
             }
             _ => {}

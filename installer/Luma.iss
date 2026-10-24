@@ -1,8 +1,15 @@
+#ifndef LumaVersion
+  #define LumaVersion "1.7.0"
+#endif
+#ifndef LumaGuid
+  #define LumaGuid "2F0517F5-0C8E-47DD-AC12-FF1EA80C36A8"
+#endif
+
 [Setup]
-AppId={{2F0517F5-0C8E-47DD-AC12-FF1EA80C36A8}
+AppId={{{#LumaGuid}}
 AppName=Luma
-AppVersion=1.6.5
-AppVerName=Luma 1.6.5
+AppVersion={#LumaVersion}
+AppVerName=Luma {#LumaVersion}
 AppPublisher=Luma Desktop
 AppComments=Native desktop companion built with Rust
 DefaultDirName={localappdata}\Programs\Luma
@@ -25,16 +32,19 @@ DisableWelcomePage=no
 WizardResizable=no
 CloseApplications=yes
 AppMutex=Luma.SingleInstance
+UsePreviousAppDir=yes
+UsePreviousTasks=yes
+DisableDirPage=auto
 
 [Messages]
-WelcomeLabel1=Meet Luma.
-WelcomeLabel2=A small companion at the top of your screen.%n%nControl your music, keep track of tasks, and stay focused without leaving your desktop.%n%nClipboard history, screen capture, and quiet reminders are always close by.%n%nLet's get you set up.
-FinishedHeadingLabel=Luma is ready.
-FinishedLabel=Your desktop companion is installed.%n%nMove your pointer to the notch at the top of the screen to open Luma. Use the gear in the notch or Luma Settings in Start to choose your features.
-SelectDirLabel3=Choose where Luma will live.
-SelectTasksLabel2=Make Luma part of your routine.
-ReadyLabel1=Ready when you are.
-ReadyLabel2a=Review your choices, then select Install to set up Luma.
+WelcomeLabel1=Room for your day.
+WelcomeLabel2=Your next song, a passing thought, a file for later.%n%nLuma gives the top of your screen a purpose. Move your pointer there when you need something; carry on when you don't.%n%nChoose your shortcuts now. Pick the features you want inside the notch later.
+FinishedHeadingLabel=Your notch, your way.
+FinishedLabel=Luma is installed.%n%nMove your pointer to the top of your screen to open the notch. Music, tasks and everyday tools are right there.%n%nOpen the gear to choose your features. You can also find Luma Settings in Start.
+SelectDirLabel3=Where should we put Luma?
+SelectTasksLabel2=A couple of finishing touches.
+ReadyLabel1=Everything is in place.
+ReadyLabel2a=Select Install to add Luma to this desktop.
 
 [Tasks]
 Name: "startup"; Description: "Start Luma when Windows starts"; Flags: unchecked
@@ -56,7 +66,28 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 Filename: "{app}\Luma.exe"; Description: "Launch Luma"; Flags: nowait postinstall skipifsilent
 
 [Code]
-var RemoveData: Boolean;
+var
+  RemoveData, ExistingInstall: Boolean;
+  InstalledVersion, InstallAction: String;
+
+function InitializeSetup(): Boolean;
+var Key: String; OldVersion, NewVersion: Int64;
+begin
+  Key := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{' + '{#LumaGuid}' + '}_is1';
+  ExistingInstall := RegQueryStringValue(HKCU64, Key, 'DisplayVersion', InstalledVersion);
+  if not ExistingInstall then
+    ExistingInstall := RegQueryStringValue(HKCU32, Key, 'DisplayVersion', InstalledVersion);
+  InstallAction := 'Update';
+  if ExistingInstall then begin
+    if StrToVersion(InstalledVersion, OldVersion) and StrToVersion('{#LumaVersion}', NewVersion) then begin
+      if ComparePackedVersion(OldVersion, NewVersion) = 0 then InstallAction := 'Reinstall';
+      if ComparePackedVersion(OldVersion, NewVersion) > 0 then InstallAction := 'Install older version';
+    end;
+    Log('Existing Luma ' + InstalledVersion + ' detected; ' + InstallAction + ' to {#LumaVersion}');
+  end else
+    Log('First Luma installation');
+  Result := True;
+end;
 
 procedure AddBrand(ParentPage: TWinControl; Image: TBitmapImage);
 var Brand, Detail: TNewStaticText;
@@ -77,7 +108,7 @@ begin
   Detail.Top := Brand.Top + ScaleY(43);
   Detail.Width := Brand.Width;
   Detail.Height := ScaleY(36);
-  Detail.Caption := 'Desktop companion';
+  Detail.Caption := 'A place for the little things.';
   Detail.Font.Size := 10;
 end;
 
@@ -89,6 +120,27 @@ begin
   WizardForm.WelcomeLabel1.Font.Style := [fsBold];
   WizardForm.FinishedHeadingLabel.Font.Size := 23;
   WizardForm.FinishedHeadingLabel.Font.Style := [fsBold];
+  if ExistingInstall then begin
+    WizardForm.Caption := InstallAction + ' Luma';
+    WizardForm.WelcomeLabel1.Caption := InstallAction + ' Luma.';
+    WizardForm.WelcomeLabel2.Caption := 'Already part of your desktop.' + #13#10#13#10 +
+      'Installed: ' + InstalledVersion + #13#10 + 'This installer: {#LumaVersion}' + #13#10#13#10 +
+      'We will replace the application in its existing folder. Your tasks, water log, shelf and preferences stay with you.' + #13#10#13#10 +
+      'If Luma is running, close it before continuing.';
+    WizardForm.ReadyLabel.Caption := 'Select ' + InstallAction + ' to install Luma {#LumaVersion}. Your saved data and preferences will be kept.';
+    if InstallAction = 'Update' then
+      WizardForm.FinishedHeadingLabel.Caption := 'Luma, brought up to date.'
+    else
+      WizardForm.FinishedHeadingLabel.Caption := 'Luma is ready again.';
+    WizardForm.FinishedLabel.Caption := 'Luma {#LumaVersion} is ready. Your saved data and preferences are still here.' + #13#10#13#10 +
+      'Move your pointer to the top of the screen to pick up where you left off.';
+  end;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if ExistingInstall and (CurPageID = wpReady) then
+    WizardForm.NextButton.Caption := '&' + InstallAction;
 end;
 
 function InitializeUninstall(): Boolean;

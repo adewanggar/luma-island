@@ -1,4 +1,4 @@
-# Luma 1.7.0
+# Luma 1.8.0
 
 Desktop notch untuk Windows, dibangun ulang memakai **Rust dan API Windows native** berdasarkan analisis MCP REA + Ghidra terhadap aplikasi referensi. Nama, ikon, dan ilustrasi kini memakai identitas **Luma**. Source utama ada di `src/native`; runtime aplikasi tidak memakai WPF, .NET, Electron, atau WebView.
 
@@ -62,7 +62,35 @@ Mikrofon diperiksa di worker setiap dua detik; download menggunakan notifikasi p
 - Di tab **Context**, preview clipboard, kontrol mikrofon, indikator download dan mode minimal saat bermain game dapat diatur satu per satu. Di **Clipboard**, atur pengumpulan riwayat dan masa simpan; item pin tetap disimpan. **← / →** mengganti tab; **Tab**, **Space**, **Enter**, **Esc** mengoperasikan pengaturan melalui keyboard.
 
 - Visualizer musik: lima batang bergerak naik-turun selama status musik Play, di notch tertutup maupun header saat terbuka. Animasi berhenti saat Pause atau indikator tersembunyi. Ini animasi status pemutaran, tanpa mengambil sampel audio.
-- Idle mascot: dua mata oval sesekali menggantikan jam saat notch tertutup, melirik dan berkedip selama tujuh detik. Jam bergulir ke atas saat mata masuk dari bawah; saat kembali, mata turun dan jam masuk dari atas (380 ms). Hover/notifikasi menghentikannya; nonaktifkan melalui Animated eyes di Settings atau Luma Mascot di tray. Tidak aktif pada mode garis browser atau saat merekam layar.
+- Idle mascot: dua mata oval sesekali menggantikan jam saat notch tertutup, melirik dan berkedip selama tujuh detik. Jam bergulir ke atas saat mata masuk dari bawah; saat kembali, mata turun dan jam masuk dari atas (380 ms). Hover/notifikasi menghentikannya; nonaktifkan melalui **Idle eyes** di Settings atau Luma Mascot di tray. Tidak aktif pada mode garis browser atau saat merekam layar.
+
+## Ekspresi aktivitas Windows
+
+Atur **Activity expressions** di **Settings → General**. Ekspresi mengikuti sakelar Context-aware dan fitur terkait. Gerakan memakai vektor, tanpa gambar tambahan atau sampling audio. Mata bergulir menggantikan jam atau tampil di sisi notifikasi, lalu kembali setelah 1.6–4 detik. Hover dan editor mendapat prioritas; mode game serta perekaman tetap tenang. Pada mode garis browser, ekspresi dapat muncul bersama notifikasi yang sedang terbuka. Antrean dibatasi satu ekspresi berikutnya, kedaluwarsa setelah 8 detik dan memiliki cooldown.
+
+| Pemicu | Respons |
+| --- | --- |
+| Charger baru terhubung | Happy: dua lengkungan senyum, disusul simbol charging |
+| Baterai turun melewati 20% | Sleepy: mata turun dan menyipit, sekali saat melewati ambang |
+| Baterai mencapai 100% saat terhubung charger | Excited: mata membesar dan berkedip dua kali |
+| Wi-Fi terputus / tersambung | Confused melirik kiri-kanan / Relieved membuka mata lalu berkedip |
+| Perangkat Bluetooth yang sudah dipasangkan tersambung | Curious melirik simbol Bluetooth |
+| Output audio berubah menjadi mute | Silent: mata menyipit dan simbol speaker mute |
+| Musik mulai / lagu berganti saat memutar | Groovy: mata bergerak dengan beat sederhana; Now playing saat notch tertutup |
+| Screenshot berhasil disimpan | Blink: kedipan cepat dan simbol kamera; kegagalan tidak memicu ekspresi |
+| Copy teks atau link | Curious: mata melirik lalu tanda centang, bersama preview clipboard |
+| Download selesai | Excited: mata membesar, naik sebentar, lalu tanda centang |
+| Timer fokus/jeda selesai | Awake: mata membesar dan berkedip |
+| Windows lock / unlock | Sleep terpejam statis saat terkunci / Wake membuka perlahan saat kembali |
+| CPU sistem ≥90% setidaknya 20 detik | Dizzy: spiral kecil sebentar, dengan cooldown 2 menit dan perlu pulih di bawah 75% sebelum terpicu lagi |
+
+Deteksi Wi-Fi dibedakan dari jaringan Ethernet dan tetap memakai debounce 1.5 detik. Bluetooth memakai event metadata perangkat pasangan, dengan baseline awal yang senyap; tidak melakukan pairing. Pendataan awal provider Windows dapat memerlukan sekitar 30 detik. CPU dibaca setiap lima detik dari counter Windows ketika ekspresi aktif, tanpa worker tambahan atau stress CPU. Indikator tidak ditampilkan terus-menerus untuk kondisi yang sama.
+
+Windows mengirim notifikasi sesi setelah lock terjadi. Luma menyimpan tampilan Sleep dan menghentikan timer animasi selama terkunci; efek sebelum secure desktop menutup layar tidak dijamin dan penguncian tidak ditunda. Unlock memicu Wake. Tidak memasang hook Win+L dan tidak memanggil perintah lock/unlock.
+
+`Luma.exe --activity-test` memeriksa counter CPU native dan baseline watcher Bluetooth tanpa mengubah sambungan perangkat. Suite UI merender semua 15 ekspresi dan memeriksa pergantian jam, prioritas hover/formulir/notifikasi, mode minimal/game, sakelar dan alur sesi sintetis.
+
+## Fitur lainnya
 
 - Notifikasi USB dan drive dipasang/dilepas di notch; drive menampilkan hurufnya. Event berulang disaring dan burst digabung selama 900 ms. Perangkat yang sudah terpasang saat startup tidak memunculkan popup. Menggunakan [notifikasi perangkat Windows](https://learn.microsoft.com/en-us/windows/win32/devio/registering-for-device-notification), tanpa polling perangkat.
 

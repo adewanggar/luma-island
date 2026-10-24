@@ -43,6 +43,7 @@ pub struct State {
     // Clipboard preview, microphone, downloads, game minimal mode.
     pub context_features: [bool; 4],
     pub mascot: bool,
+    pub expressions: bool,
     pub context_aware: bool,
     pub network_notifications: bool,
     pub device_notifications: bool,
@@ -64,6 +65,7 @@ impl Default for State {
             launcher_enabled: true,
             context_features: [true; 4],
             mascot: true,
+            expressions: true,
             context_aware: true,
             network_notifications: true,
             device_notifications: true,

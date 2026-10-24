@@ -5,6 +5,114 @@ pub const MUSIC_SEEK_X: f32 = 110.0;
 pub const MUSIC_SEEK_WIDTH: f32 = 266.0;
 pub const SHELF_VISIBLE: usize = 4;
 const EDGE: u32 = 0xff222b38;
+unsafe fn expression(r: &Renderer, p: reactions::Pose, x: f32, y: f32, scale: f32, alpha: f32) {
+    let color = ((alpha.clamp(0.0, 1.0) * 255.0) as u32) << 24 | 0x00c7fff2;
+    for side in [-1.0_f32, 1.0] {
+        let cx = x + (side * 13.0 + p.x) * scale;
+        let cy = y + (p.y + if side > 0.0 { p.right_y } else { 0.0 }) * scale;
+        if p.dizzy > 0.1 {
+            let mut old = (cx, cy);
+            for i in 1..=32 {
+                let t = i as f32 / 32.0;
+                let angle = t * std::f32::consts::TAU * 1.7;
+                let point = (
+                    cx + angle.cos() * t * 6.0 * scale,
+                    cy + angle.sin() * t * 6.0 * scale,
+                );
+                r.line(old.0, old.1, point.0, point.1, color, 1.5 * scale);
+                old = point;
+            }
+        } else if p.smile > 0.001 {
+            let oval_color =
+                (((alpha * (1.0 - p.smile)).clamp(0.0, 1.0) * 255.0) as u32) << 24 | 0x00c7fff2;
+            let smile_color =
+                (((alpha * p.smile).clamp(0.0, 1.0) * 255.0) as u32) << 24 | 0x00c7fff2;
+            r.ellipse(
+                cx - p.width * scale / 2.0,
+                cy - p.height * scale / 2.0,
+                p.width * scale,
+                p.height * scale,
+                oval_color,
+            );
+            let mut old = (cx - 6.0 * scale, cy + 2.0 * scale);
+            for i in 1..=16 {
+                let t = i as f32 / 16.0;
+                let point = (
+                    cx + (t * 12.0 - 6.0) * scale,
+                    cy + (2.0 - (t * std::f32::consts::PI).sin() * 6.0 * p.smile) * scale,
+                );
+                r.line(old.0, old.1, point.0, point.1, smile_color, 2.4 * scale);
+                old = point;
+            }
+        } else {
+            r.ellipse(
+                cx - p.width * scale / 2.0,
+                cy - p.height * scale / 2.0,
+                p.width * scale,
+                p.height * scale,
+                color,
+            );
+        }
+    }
+    let Some(icon) = p.icon else {
+        return;
+    };
+    if p.icon_alpha <= 0.01 {
+        return;
+    }
+    let c = (((alpha * p.icon_alpha).clamp(0.0, 1.0) * 255.0) as u32) << 24 | 0x00c7fff2;
+    let (ix, iy) = (x + 39.0 * scale, y + 2.0 * scale);
+    let line = |ax: f32, ay: f32, bx: f32, by: f32| {
+        r.line(
+            ix + ax * scale,
+            iy + ay * scale,
+            ix + bx * scale,
+            iy + by * scale,
+            c,
+            1.4 * scale,
+        )
+    };
+    match icon {
+        reactions::Mood::Happy => {
+            line(1.0, -7.0, -4.0, 0.0);
+            line(-4.0, 0.0, 3.0, 0.0);
+            line(3.0, 0.0, -1.0, 7.0);
+        }
+        reactions::Mood::Bluetooth => {
+            line(0.0, -7.0, 0.0, 7.0);
+            line(0.0, -7.0, 5.0, -3.0);
+            line(5.0, -3.0, -4.0, 4.0);
+            line(-4.0, -4.0, 5.0, 3.0);
+            line(5.0, 3.0, 0.0, 7.0);
+        }
+        reactions::Mood::Silent => {
+            line(-5.0, -2.0, -2.0, -2.0);
+            line(-2.0, -2.0, 1.0, -5.0);
+            line(1.0, -5.0, 1.0, 5.0);
+            line(1.0, 5.0, -2.0, 2.0);
+            line(-2.0, 2.0, -5.0, 2.0);
+            line(-5.0, 2.0, -5.0, -2.0);
+            line(4.0, -2.0, 8.0, 2.0);
+            line(4.0, 2.0, 8.0, -2.0);
+        }
+        reactions::Mood::Blink => {
+            r.round_rect(
+                ix - 6.0 * scale,
+                iy - 4.0 * scale,
+                12.0 * scale,
+                9.0 * scale,
+                2.0 * scale,
+                0,
+                Some(c),
+            );
+            r.ring(ix, iy, 2.5 * scale, 1.0, c, 1.1 * scale, false);
+        }
+        _ => {
+            line(-4.0, 0.0, -1.0, 3.0);
+            line(-1.0, 3.0, 5.0, -4.0);
+        }
+    }
+}
 unsafe fn settings_panel(a: &mut App, r: &mut Renderer, width: f32) {
     let s = a.settings.as_ref().unwrap();
     let tab = s.tab;
@@ -256,6 +364,10 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
     if let Some(motion) = a.open_anim {
         (w, h) = motion.size();
     }
+    if a.session_locked {
+        w = 150.0;
+        h = 30.0;
+    }
     a.window_width = w;
     a.window_height = h;
     let left = (640.0 - w) / 2.0;
@@ -268,6 +380,20 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
     let clip = r.save();
     r.clip(left, 0.0, w, h);
     r.ox = left;
+    if a.session_locked {
+        if a.reactions_enabled() {
+            expression(
+                r,
+                reactions::pose(reactions::Mood::Sleep, 1.2),
+                75.0,
+                15.0,
+                1.0,
+                1.0,
+            );
+        }
+        r.restore(clip);
+        return;
+    }
     if a.settings.is_some() {
         settings_panel(a, r, w);
         shared_header(a, r, w);
@@ -299,7 +425,9 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
             |color: u32| ((visibility * (color >> 24) as f32) as u32) << 24 | (color & 0xffffff);
         r.ox = left + (w - 360.0) / 2.0;
         r.oy = -5.0 * (1.0 - visibility);
-        if kind == PeekKind::Clipboard && title == "Image copied" && visibility > 0.7 {
+        if let Some(pose) = a.reactions.pose().filter(|_| a.reaction_visible()) {
+            expression(r, pose, 32.0, 28.0, 0.63, visibility);
+        } else if kind == PeekKind::Clipboard && title == "Image copied" && visibility > 0.7 {
             r.image("context-clipboard", 16.0, 11.0, 38.0, 38.0, 8.0);
         } else {
             r.ring(35.0, 30.0, 20.0, 1.0, tint(MINT), 1.5, false);
@@ -383,16 +511,20 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
         // Keep notification contents centered while its container changes width.
         r.ox = left + (w - 360.0) / 2.0;
         r.oy = -5.0 * (1.0 - visibility);
-        r.ring(35.0, 30.0, 22.0, 1.0, tint(p.color), 2.0, false);
-        r.text(
-            if p.water { "♦" } else { "●" },
-            24.0,
-            13.0,
-            30.0,
-            25.0,
-            true,
-            tint(p.color),
-        );
+        if let Some(pose) = a.reactions.pose().filter(|_| a.reaction_visible()) {
+            expression(r, pose, 32.0, 28.0, 0.63, visibility);
+        } else {
+            r.ring(35.0, 30.0, 22.0, 1.0, tint(p.color), 2.0, false);
+            r.text(
+                if p.water { "♦" } else { "●" },
+                24.0,
+                13.0,
+                30.0,
+                25.0,
+                true,
+                tint(p.color),
+            );
+        }
         r.text(
             &p.title,
             65.0,
@@ -440,6 +572,15 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
         return;
     }
     if !a.expanded || a.open_anim.is_some_and(|m| m.closing && w < 200.0) {
+        if let Some(pose) = a.reactions.pose().filter(|_| a.reaction_visible()) {
+            r.oy = -30.0 * pose.roll;
+            shared_header(a, r, w);
+            r.oy = 30.0 * (1.0 - pose.roll);
+            expression(r, pose, w / 2.0, h / 2.0, 1.0, 1.0);
+            r.oy = 0.0;
+            r.restore(clip);
+            return;
+        }
         let eyes = if a.eyes_eligible() {
             a.eyes.pose()
         } else {

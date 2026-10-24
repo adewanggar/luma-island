@@ -28,10 +28,11 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Settings integration failed' }
     & python (Join-Path $PSScriptRoot 'analysis\native_launcher_probe.py') $app (Join-Path $root 'launcher-native')
     if ($LASTEXITCODE -ne 0) { throw 'Launcher controls failed' }
-    foreach ($mode in @('clipboard','capture','context','launcher')) {
+    foreach ($mode in @('clipboard','capture','context','launcher','activity')) {
         $env:LUMA_DATA = Join-Path $root ($mode + '-integration')
         $integration = Start-Process -FilePath $app -ArgumentList ('--' + $mode + '-test') -PassThru -WindowStyle Hidden
-        if (-not $integration.WaitForExit(35000) -or $integration.ExitCode -ne 0) { throw "$mode integration failed: $root" }
+        $integrationTimeout = if ($mode -eq 'activity') { 45000 } else { 35000 }
+        if (-not $integration.WaitForExit($integrationTimeout) -or $integration.ExitCode -ne 0) { throw "$mode integration failed: $root" }
         Get-Content (Join-Path $env:LUMA_DATA ($mode + '-test-results.txt'))
     }
     $fixtureData = Join-Path $root 'fixture'

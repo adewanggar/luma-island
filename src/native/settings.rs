@@ -7,12 +7,12 @@ pub const TABS: [&str; 4] = ["General", "Features", "Context", "Clipboard"];
 pub const LABELS: [[&str; 8]; 4] = [
     [
         "Start with Windows",
-        "Animated eyes",
+        "Idle eyes",
         "Minimal notch",
         "Network notifications",
         "USB & drive notifications",
         "Water reminders",
-        "",
+        "Activity expressions",
         "",
     ],
     [
@@ -58,6 +58,7 @@ impl Session {
                 self.draft.network_notifications,
                 self.draft.device_notifications,
                 self.draft.water_reminders,
+                self.draft.expressions,
             ][id],
             1 => {
                 if id < 7 {
@@ -77,7 +78,7 @@ impl Session {
         }
     }
     pub fn count(&self) -> usize {
-        [6, 8, 5, 2][self.tab]
+        [7, 8, 5, 2][self.tab]
     }
 }
 pub unsafe fn open(a: &mut App) {
@@ -205,7 +206,8 @@ pub unsafe fn toggle(a: &mut App, id: usize) {
             2 => s.draft.minimal = value,
             3 => s.draft.network_notifications = value,
             4 => s.draft.device_notifications = value,
-            _ => s.draft.water_reminders = value,
+            5 => s.draft.water_reminders = value,
+            _ => s.draft.expressions = value,
         },
         1 => {
             if id < 7 {
@@ -245,6 +247,7 @@ fn preferences(current: &State, draft: &State) -> State {
     state.context_features = draft.context_features;
     state.context_aware = draft.context_aware;
     state.mascot = draft.mascot;
+    state.expressions = draft.expressions;
     state.minimal = draft.minimal;
     state.network_notifications = draft.network_notifications;
     state.device_notifications = draft.device_notifications;
@@ -404,12 +407,14 @@ mod tests {
         assert_eq!(state.active_pages(), (0..7).collect::<Vec<_>>());
         assert!(state.launcher_enabled && state.context_features.iter().all(|on| *on));
         assert!(!state.mascot);
+        assert!(state.expressions);
     }
     #[test]
     fn save_preserves_live_user_data_and_all_pages_can_be_disabled() {
         let mut current = State::default();
         let mut draft = current.clone();
         draft.pages = [false; 7];
+        draft.expressions = false;
         current.drink();
         current.todos.push(model::Todo {
             title: "Keep this task".into(),
@@ -420,5 +425,6 @@ mod tests {
         assert_eq!(saved.water.len(), 1);
         assert_eq!(saved.todos[0].title, "Keep this task");
         assert!(!saved.context_feature(0));
+        assert!(!saved.expressions);
     }
 }

@@ -60,14 +60,14 @@ try:
     assert not windows(p.pid,'Luma Settings')
     u.SendMessageW(h,0x2a3,0x40000000,0);time.sleep(.6)
     # General: change every setting except startup, using the inline hit targets.
-    for x,y in [(150,144),(150,176),(150,208),(450,112),(450,144)]:click(h,x,y)
+    for x,y in [(150,144),(150,176),(150,208),(450,112),(450,144),(450,176)]:click(h,x,y)
     click(h,392,57) # Context
     click(h,150,112) # Master off
     click(h,536,57) # Clipboard
     click(h,150,112);click(h,335,148) # History off, 7 -> 30 days
     click(h,552,259)
     s=state()
-    assert not s['Mascot'] and s['Minimal'] and not s['NetworkNotifications'] and not s['DeviceNotifications'] and not s['WaterReminders'] and not s['ContextAware']
+    assert not s['Mascot'] and not s['Expressions'] and s['Minimal'] and not s['NetworkNotifications'] and not s['DeviceNotifications'] and not s['WaterReminders'] and not s['ContextAware']
     clip=json.loads((root/'clipboard/history.json').read_text(encoding='utf-8'))
     assert not clip['Enabled'] and clip['RetentionHours']==720
     results.append('PASS cold --settings expands the same notch; pointer leave preserves editing and inline Save persists preferences')
@@ -101,7 +101,7 @@ try:
     assert any(e['phase']=='settings-open' for e in trace)
     assert any(abs(e['width']-600)<.1 and abs(e['height']-286)<.1 for e in trace)
     p=subprocess.Popen([str(app),'--settings'],env=env);h=wait_main(p);key(h,0x0d)
-    s=state();assert s['Pages']==[False,True,True,False,True,True,True] and not s['Mascot'] and s['Minimal'] and s['ContextFeatures']==[False]*4
+    s=state();assert s['Pages']==[False,True,True,False,True,True,True] and not s['Mascot'] and not s['Expressions'] and s['Minimal'] and s['ContextFeatures']==[False]*4
     results.append('PASS feature preferences survive restart; notch reaches its expanded settings size')
 finally:
     if p.poll() is None:close(p)

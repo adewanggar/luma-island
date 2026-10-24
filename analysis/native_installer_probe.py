@@ -29,6 +29,7 @@ script = root / 'fixture.iss'
 script.write_text(source, encoding='utf-8-sig')
 compiler = workspace / 'tools/innosetup/tools/ISCC.exe'
 results = []
+current_version = re.search(r'^version = "([^"]+)"', (workspace / "Cargo.toml").read_text(), re.M)[1]
 
 def compile_version(version, name):
     subprocess.run([str(compiler), '/Q', '/O' + str(root), '/F' + name,
@@ -54,7 +55,7 @@ def previous_tasks():
 
 try:
     old = compile_version('1.6.5', 'previous')
-    new = compile_version('1.7.0', 'current')
+    new = compile_version(current_version, 'current')
     first = install(old, 'first-install', first=True)
     assert 'First Luma installation' in first and registered_version() == '1.6.5'
     results.append('PASS clean install uses the new Luma welcome text and registers its version')
@@ -65,16 +66,16 @@ try:
     preferences.write_text('{"BottleMl":450,"GoalMl":2500,"Mascot":false}', encoding='utf-8')
     before = preferences.read_bytes()
     updated = install(new, 'upgrade')
-    assert 'Existing Luma 1.6.5 detected; Update to 1.7.0' in updated
+    assert f'Existing Luma 1.6.5 detected; Update to {current_version}' in updated
     assert 'VERIFY welcome=Update Luma.' in updated and 'VERIFY button=Update' in updated
     assert 'VERIFY finished=Luma, brought up to date.' in updated
-    assert registered_version() == '1.7.0' and sentinel.exists()
+    assert registered_version() == current_version and sentinel.exists()
     assert not (root / 'unused-default').exists() and 'startup' in previous_tasks()
     assert preferences.read_bytes() == before
     assert (destination / 'Luma.exe').read_bytes() == (workspace / 'dist/Luma/Luma.exe').read_bytes()
     results.append('PASS Update shows both versions, reuses the previous folder/tasks and replaces the executable while preserving files/preferences')
     reinstalled = install(new, 'reinstall')
-    assert 'Reinstall to 1.7.0' in reinstalled and 'VERIFY button=Reinstall' in reinstalled
+    assert f'Reinstall to {current_version}' in reinstalled and 'VERIFY button=Reinstall' in reinstalled
     assert sentinel.exists()
     results.append('PASS same-version install is identified as Reinstall and preserves existing files')
     older = install(old, 'older-version')

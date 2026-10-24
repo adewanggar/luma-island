@@ -1,5 +1,6 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 #![allow(non_snake_case)]
+mod bluetooth;
 mod capture;
 mod clipboard;
 mod context;
@@ -17,6 +18,7 @@ mod model;
 mod motion;
 mod network;
 mod pixels;
+mod reactions;
 mod settings;
 mod todo;
 mod ui;
@@ -50,6 +52,8 @@ const WM_TRAY: u32 = WM_APP + 2;
 pub const WM_DROP_LIST: u32 = WM_APP + 3;
 const WM_NETWORK: u32 = WM_APP + 4;
 pub const WM_CLIPBOARD_READY: u32 = WM_APP + 5;
+pub const WM_BLUETOOTH: u32 = WM_APP + 15;
+pub const WM_SESSION: u32 = reactions::WM_SESSION;
 pub const WM_CAPTURE_READY: u32 = WM_APP + 6;
 pub const WM_CAPTURE_SELECTION: u32 = WM_APP + 7;
 pub const WM_FOREGROUND_CHANGED: u32 = WM_APP + 8;
@@ -230,6 +234,14 @@ pub struct App {
     pub network: network::Monitor,
     pub devices: devices::Monitor,
     pub eyes: eyes::Eyes,
+    pub reactions: reactions::Engine,
+    pub wifi: network::Monitor,
+    pub bluetooth: Option<bluetooth::Watcher>,
+    pub bluetooth_retry: Instant,
+    pub cpu: reactions::Cpu,
+    pub cpu_sample_at: Instant,
+    pub session_locked: bool,
+    pub last_muted: Option<bool>,
     pub browser_active: bool,
     pub game_foreground: bool,
     pub game_active: bool,
@@ -316,6 +328,17 @@ impl App {
             network: network::Monitor::new(network::snapshot()),
             devices: devices::Monitor::default(),
             eyes: eyes::Eyes::default(),
+            reactions: reactions::Engine::default(),
+            wifi: network::Monitor::new(network::wifi_snapshot()),
+            bluetooth: None,
+            bluetooth_retry: Instant::now() - Duration::from_secs(31),
+            cpu: reactions::Cpu::default(),
+            cpu_sample_at: Instant::now() - Duration::from_secs(6),
+            session_locked: false,
+            last_muted: volume
+                .as_ref()
+                .and_then(|v| v.GetMute().ok())
+                .map(|v| v.as_bool()),
             browser_active: false,
             game_foreground: false,
             game_active: false,
@@ -445,6 +468,13 @@ impl App {
         }
     }
     pub unsafe fn draw(&mut self) {
+        if self.reactions.update(
+            self.reactions_enabled(),
+            self.reaction_visible(),
+            Instant::now(),
+        ) {
+            self.animate();
+        }
         if self.visualizer_visible() {
             self.animate();
         }
@@ -458,18 +488,11 @@ impl App {
         self.frame_clock.start();
     }
     pub unsafe fn sample_network(&mut self) {
-        match self.network.sample(network::snapshot(), Instant::now()) {
-            network::Update::Recheck => {
-                SetTimer(self.hwnd, 4, 500, None);
-            }
-            network::Update::Quiet => {
-                KillTimer(self.hwnd, 4);
-            }
-            network::Update::Changed(connected) => {
-                KillTimer(self.hwnd, 4);
-                if !self.state.network_notifications {
-                    return;
-                }
+        let now = Instant::now();
+        let link = self.network.sample(network::snapshot(), now);
+        let wifi = self.wifi.sample(network::wifi_snapshot(), now);
+        if self.state.network_notifications {
+            if let network::Update::Changed(connected) = link {
                 self.show_peek(
                     "Network",
                     if connected {
@@ -480,6 +503,106 @@ impl App {
                     if connected { MINT } else { DIM },
                     false,
                 );
+            }
+            if let network::Update::Changed(connected) = wifi {
+                if !matches!(link, network::Update::Changed(_)) {
+                    self.show_peek(
+                        "Wi-Fi",
+                        if connected {
+                            "Connected"
+                        } else {
+                            "Disconnected"
+                        },
+                        if connected { MINT } else { DIM },
+                        false,
+                    );
+                }
+                self.react(if connected {
+                    reactions::Mood::Relieved
+                } else {
+                    reactions::Mood::Confused
+                });
+            }
+        }
+        if link == network::Update::Recheck || wifi == network::Update::Recheck {
+            SetTimer(self.hwnd, 4, 500, None);
+        } else {
+            KillTimer(self.hwnd, 4);
+        }
+    }
+    pub fn reactions_enabled(&self) -> bool {
+        self.state.expressions && self.state.context_aware
+    }
+    pub fn reaction_visible(&self) -> bool {
+        self.reactions_enabled()
+            && !self.expanded
+            && !self.hover
+            && self.settings.is_none()
+            && self.launcher.is_none()
+            && self.water_editor.is_none()
+            && self.todo_editor.is_none()
+            && (!self.compact() || self.peek.is_some())
+            && !self.fullscreen
+            && !self.game_active
+            && !self.session_locked
+            && !self.capture.recording()
+            && !self.capture.busy
+            && !self.capture.selecting
+            && self.dialog.is_null()
+            && self
+                .peek
+                .as_ref()
+                .is_none_or(|p| p.kind != PeekKind::Microphone)
+    }
+    pub unsafe fn react(&mut self, mood: reactions::Mood) {
+        if !self.reactions_enabled() || self.synthetic_input {
+            return;
+        }
+        if self.reactions.trigger(mood, Instant::now()) {
+            self.eyes.update(false, Instant::now());
+            self.draw();
+        }
+    }
+    pub unsafe fn session_change(&mut self, locked: bool) {
+        self.session_locked = locked;
+        self.eyes.update(false, Instant::now());
+        self.reactions.clear();
+        self.cpu = reactions::Cpu::default();
+        if locked {
+            // WTS reports an already locked session. Never delay or intercept Win+L.
+            self.reactions
+                .trigger(reactions::Mood::Sleep, Instant::now());
+            self.draw();
+            self.frame_clock.stop();
+        } else {
+            self.react(reactions::Mood::Wake);
+            self.draw();
+        }
+    }
+    unsafe fn sample_activity(&mut self) {
+        let enabled = self.reactions_enabled() && !self.synthetic_input && !self.session_locked;
+        if !enabled {
+            self.bluetooth = None;
+            self.cpu = reactions::Cpu::default();
+            if !self.reactions_enabled() {
+                self.reactions.clear();
+            }
+            return;
+        }
+        let now = Instant::now();
+        if self.bluetooth.is_none()
+            && now.duration_since(self.bluetooth_retry) >= Duration::from_secs(30)
+        {
+            self.bluetooth_retry = now;
+            match bluetooth::Watcher::start(self.hwnd as isize) {
+                Ok(watcher) => self.bluetooth = Some(watcher),
+                Err(error) => log(&format!("Bluetooth activity watcher unavailable: {error}")),
+            }
+        }
+        if now.duration_since(self.cpu_sample_at) >= Duration::from_secs(5) {
+            self.cpu_sample_at = now;
+            if self.cpu.sample(reactions::cpu_snapshot(), now) {
+                self.react(reactions::Mood::Dizzy);
             }
         }
     }
@@ -1055,6 +1178,9 @@ impl App {
                         .collect()
                 };
                 self.show_peek(title, text, MINT, false);
+                if entry.kind != "image" {
+                    self.react(reactions::Mood::Copy);
+                }
                 if let Some(p) = self.peek.as_mut().filter(|p| p.title == title) {
                     p.kind = PeekKind::Clipboard;
                     p.until = Instant::now() + Duration::from_secs(4);
@@ -1215,6 +1341,7 @@ impl App {
                 {
                     self.show_peek("Download complete", name, MINT, false);
                 }
+                self.react(reactions::Mood::Download);
             }
             self.reconcile_context();
             // Refresh the small indicator even while the meeting card is dismissed.
@@ -1223,6 +1350,7 @@ impl App {
     }
     fn visualizer_visible(&self) -> bool {
         self.state.pages[0]
+            && !self.session_locked
             && self.media.playing
             && !self.fullscreen
             && !self.capture.recording()
@@ -1233,10 +1361,13 @@ impl App {
             && (self.expanded
                 || (!self.compact()
                     && self.eyes.start.is_none()
+                    && self.reactions.active.is_none()
                     && (!self.state.context_feature(1) || self.context.microphone.is_none())))
     }
     fn eyes_eligible(&self) -> bool {
-        self.state.mascot
+        self.reactions.active.is_none()
+            && !self.session_locked
+            && self.state.mascot
             && self.settings.is_none()
             && self.launcher.is_none()
             && (!self.state.context_feature(1) || self.context.microphone.is_none())
@@ -1253,6 +1384,11 @@ impl App {
             && !self.synthetic_input
     }
     pub unsafe fn tick(&mut self) {
+        self.sample_activity();
+        if self.session_locked {
+            self.frame_clock.stop();
+            return;
+        }
         self.refresh_foreground(GetForegroundWindow());
         let now = Local::now();
         let mut redraw = false;
@@ -1296,6 +1432,7 @@ impl App {
                 RED,
                 false,
             );
+            self.react(reactions::Mood::Awake);
         }
         if self.dialog.is_null()
             && self.water_editor.is_none()
@@ -1334,7 +1471,12 @@ impl App {
             redraw = true;
         }
         let mut p: SYSTEM_POWER_STATUS = std::mem::zeroed();
-        if GetSystemPowerStatus(&mut p) != 0 {
+        if !self.synthetic_input && GetSystemPowerStatus(&mut p) != 0 {
+            let mood = reactions::power(
+                self.last_power,
+                (p.ACLineStatus, p.BatteryLifePercent),
+                p.BatteryFlag & 128 == 0 && p.BatteryFlag != 255,
+            );
             if p.ACLineStatus != self.last_power.0 {
                 self.show_peek(
                     if p.ACLineStatus == 1 {
@@ -1346,15 +1488,20 @@ impl App {
                     MINT,
                     false,
                 );
-            } else if p.BatteryLifePercent != self.last_power.1 && p.BatteryLifePercent <= 20 {
+            } else if mood == Some(reactions::Mood::Sleepy) {
                 self.show_peek(
                     "Low battery",
                     format!("{}% remaining", p.BatteryLifePercent),
                     RED,
                     false,
                 );
+            } else if mood == Some(reactions::Mood::Excited) {
+                self.show_peek("Battery full", "100% · Ready to unplug", MINT, false);
             }
             self.last_power = (p.ACLineStatus, p.BatteryLifePercent);
+            if let Some(mood) = mood {
+                self.react(mood);
+            }
         }
         let caps = GetKeyState(VK_CAPITAL as i32) & 1 != 0;
         if caps != self.last_caps {
@@ -1377,6 +1524,15 @@ impl App {
             self.show_peek("Volume", format!("{}%", volume.unwrap_or(0)), WHITE, false);
         }
         self.last_volume = volume;
+        let muted = self
+            .volume
+            .as_ref()
+            .and_then(|v| v.GetMute().ok())
+            .map(|v| v.as_bool());
+        if muted == Some(true) && self.last_muted == Some(false) {
+            self.react(reactions::Mood::Silent);
+        }
+        self.last_muted = muted;
         let fullscreen = !self.browser_active
             && !self.game_active
             && !self.capture.recording()
@@ -1401,6 +1557,10 @@ impl App {
         }
     }
     pub unsafe fn animation_tick(&mut self) {
+        if self.session_locked {
+            self.frame_clock.stop();
+            return;
+        }
         if !self.dialog.is_null()
             || self.settings.as_ref().is_some_and(|s| !s.closing)
             || self.launcher.as_ref().is_some_and(|s| !s.closing)
@@ -1425,7 +1585,12 @@ impl App {
                 self.collapse();
             }
         }
-        let mut active = self.eyes.update(self.eyes_eligible(), Instant::now());
+        let mut active = self.reactions.update(
+            self.reactions_enabled(),
+            self.reaction_visible(),
+            Instant::now(),
+        );
+        active |= self.eyes.update(self.eyes_eligible(), Instant::now());
         active |= self
             .peek
             .as_ref()
@@ -1554,7 +1719,7 @@ impl App {
                 self.draw();
             }
             103 => {
-                MessageBoxW(self.hwnd,wide("Luma 1.7.0\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
+                MessageBoxW(self.hwnd,wide("Luma 1.8.0\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
             }
             104 => {
                 PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
@@ -1724,6 +1889,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
             | WM_CAPTURE_SELECTION
             | WM_HOTKEY
             | WM_FOREGROUND_CHANGED
+            | WM_BLUETOOTH
+            | WM_SESSION
     );
     if !handled {
         return DefWindowProcW(hwnd, msg, w, l);
@@ -1991,7 +2158,16 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                         }
                         a.current_art = ptr;
                     }
+                    let began = s.playing
+                        && a.media.available
+                        && (!a.media.playing || s.title != a.media.title);
                     a.media = s;
+                    if began && a.state.pages[0] {
+                        if a.reactions_enabled() && !a.expanded && a.peek.is_none() {
+                            a.show_peek("Now playing", a.media.title.clone(), MINT, false);
+                        }
+                        a.react(reactions::Mood::Groovy);
+                    }
                     if changed || (a.expanded && (a.page == 0 || a.lyrics) && seeked) {
                         a.draw();
                     }
@@ -2010,7 +2186,11 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
             }
             WM_CAPTURE_READY => {
                 let previous = a.compact();
+                let old_image = a.capture.last_image.clone();
                 if a.capture.poll() {
+                    if a.capture.last_image != old_image && a.capture.status == "Screenshot saved" {
+                        a.react(reactions::Mood::Blink);
+                    }
                     a.compact_changed(previous);
                     if a.capture.recording() && !a.capture.stopping() {
                         RegisterHotKey(
@@ -2086,6 +2266,18 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                     launcher::close(a, false);
                 }
                 settings::open(a);
+            }
+            WM_BLUETOOTH => {
+                let name = a.bluetooth.as_ref().and_then(|b| b.take());
+                if let Some(name) = name.filter(|_| a.state.device_notifications) {
+                    a.show_peek("Bluetooth connected", name, MINT, false);
+                    a.react(reactions::Mood::Bluetooth);
+                }
+            }
+            WM_SESSION => {
+                if w == 7 || w == 8 {
+                    a.session_change(w == 7);
+                }
             }
             WM_NETWORK => {
                 if a.network.event() {
@@ -2176,6 +2368,16 @@ unsafe fn run() -> Result<(), String> {
             .join()
             .map_err(|_| "Lyrics check failed")??;
         std::fs::write(root.join("lyrics-live-results.txt"), results.join("\n"))
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    if args.iter().any(|s| s == "--activity-test") {
+        let root = Store::new().root;
+        std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+        let results = std::thread::spawn(reactions::native_check)
+            .join()
+            .map_err(|_| "Activity check failed")??;
+        std::fs::write(root.join("activity-test-results.txt"), results.join("\n"))
             .map_err(|e| e.to_string())?;
         return Ok(());
     }
@@ -2320,6 +2522,11 @@ unsafe fn run() -> Result<(), String> {
         None
     };
     let _device_watcher = devices::Watcher::start(hwnd);
+    let _session_watcher = if !std::env::var_os("LUMA_SYNTHETIC_INPUT").is_some() {
+        reactions::SessionWatcher::start(hwnd)
+    } else {
+        None
+    };
     let _drop_target = dropfiles::register(hwnd);
     let power_notification =
         RegisterPowerSettingNotification(hwnd, &BRIGHTNESS_GUID, DEVICE_NOTIFY_WINDOW_HANDLE);

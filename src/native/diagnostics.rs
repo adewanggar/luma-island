@@ -33,6 +33,7 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
     water::close(a);
     a.closing = None;
     if workflow {
+        activity_check(a, &mut results)?;
         a.page = 2;
         a.hover = false;
         water::open(a);
@@ -858,6 +859,115 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
         .save_png(&root.join("screenshots/closed.png"))?;
     std::fs::write(root.join("ui-test-results.txt"), results.join("\n"))
         .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+unsafe fn activity_check(a: &mut App, results: &mut Vec<String>) -> Result<(), String> {
+    let root = a.store.root.join("screenshots");
+    let state = a.state.clone();
+    let synthetic = a.synthetic_input;
+    let media = a.media.clone();
+    let hover = a.hover;
+    let expanded = a.expanded;
+    a.synthetic_input = false;
+    a.state.expressions = true;
+    a.state.context_aware = true;
+    a.state.mascot = false;
+    a.hover = false;
+    a.expanded = false;
+    a.media.playing = false;
+    a.peek = None;
+    a.open_anim = None;
+    for mood in reactions::ALL {
+        a.reactions = reactions::Engine::default();
+        a.react(mood);
+        assert_eq!(a.reactions.active.unwrap().mood, mood);
+        assert!(a.frame_clock.active());
+        a.reactions.active.as_mut().unwrap().at = Instant::now() - Duration::from_millis(1100);
+        a.draw();
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join(format!("expression-{}.png", mood.name())))?;
+        a.reactions.active.as_mut().unwrap().at = Instant::now() - Duration::from_secs(5);
+        a.animation_tick();
+        assert!(a.reactions.active.is_none() && !a.frame_clock.active());
+    }
+    results.push(
+        "PASS all 15 activity expressions render, roll back to the clock and stop the frame timer"
+            .into(),
+    );
+    a.reactions = reactions::Engine::default();
+    a.react(reactions::Mood::Happy);
+    a.reactions.active.as_mut().unwrap().at = Instant::now() - Duration::from_millis(2100);
+    a.show_peek("Charging", "76% battery", MINT, false);
+    a.open_anim = None;
+    a.draw();
+    a.renderer
+        .as_ref()
+        .unwrap()
+        .save_png(&root.join("expression-notification.png"))?;
+    assert!(a.reactions.active.is_some());
+    a.browser_active = true;
+    a.draw();
+    assert!(a.reactions.active.is_some());
+    a.browser_active = false;
+    a.peek = None;
+    a.hover = true;
+    a.animation_tick();
+    assert!(a.reactions.active.is_none() && !a.frame_clock.active());
+    results.push(
+        "PASS activity eyes share the notification surface and yield to pointer interaction".into(),
+    );
+    a.hover = false;
+    a.reactions = reactions::Engine::default();
+    a.expanded = true;
+    a.react(reactions::Mood::Copy);
+    assert!(a.reactions.active.is_none());
+    a.expanded = false;
+    a.draw();
+    assert_eq!(a.reactions.active.unwrap().mood, reactions::Mood::Copy);
+    a.browser_active = true;
+    a.animation_tick();
+    assert!(a.reactions.active.is_none());
+    a.browser_active = false;
+    a.reactions = reactions::Engine::default();
+    a.game_active = true;
+    a.react(reactions::Mood::Groovy);
+    assert!(a.reactions.active.is_none());
+    a.game_active = false;
+    a.state.expressions = false;
+    a.animation_tick();
+    assert!(a.reactions.active.is_none() && !a.frame_clock.active());
+    results.push("PASS activity expressions defer during editing and stay quiet in minimal/game/disabled modes".into());
+    a.state.expressions = true;
+    a.session_change(true);
+    assert!(a.session_locked && !a.frame_clock.active());
+    a.renderer
+        .as_ref()
+        .unwrap()
+        .save_png(&root.join("expression-session-sleep.png"))?;
+    a.session_change(false);
+    assert!(
+        !a.session_locked
+            && a.reactions
+                .active
+                .is_some_and(|p| p.mood == reactions::Mood::Wake)
+    );
+    a.state.context_aware = false;
+    a.animation_tick();
+    assert!(a.reactions.active.is_none() && !a.frame_clock.active());
+    results.push("PASS session lock suspends animation and unlock wakes the mascot without changing Windows lock state".into());
+    a.state = state;
+    a.synthetic_input = synthetic;
+    a.media = media;
+    a.hover = hover;
+    a.expanded = expanded;
+    a.session_locked = false;
+    a.reactions = reactions::Engine::default();
+    a.eyes = eyes::Eyes::default();
+    a.closing = None;
+    a.frame_clock.stop();
     Ok(())
 }
 pub fn media_check() -> Result<(), String> {

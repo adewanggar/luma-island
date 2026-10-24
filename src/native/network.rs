@@ -66,6 +66,30 @@ impl Monitor {
 fn linked(level: NetworkConnectivityLevel) -> bool {
     level != NetworkConnectivityLevel::None
 }
+pub fn wifi_snapshot() -> Option<bool> {
+    let profiles = NetworkInformation::GetConnectionProfiles().ok()?;
+    let mut unknown = false;
+    for i in 0..profiles.Size().ok()? {
+        let Ok(profile) = profiles.GetAt(i) else {
+            unknown = true;
+            continue;
+        };
+        match profile.IsWlanConnectionProfile() {
+            Ok(true) => match profile.GetNetworkConnectivityLevel() {
+                Ok(level) if linked(level) => return Some(true),
+                Ok(_) => {}
+                Err(_) => unknown = true,
+            },
+            Ok(false) => {}
+            Err(_) => unknown = true,
+        }
+    }
+    if unknown {
+        None
+    } else {
+        Some(false)
+    }
+}
 pub fn snapshot() -> Option<bool> {
     // Local/captive-portal/internet access are the same connected network for this toast.
     // Re-query current profiles; adapter/IP metadata changes do not imply a reconnect.

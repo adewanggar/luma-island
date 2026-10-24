@@ -596,7 +596,17 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
         });
         x += width + 4.5;
     }
-    button(a, r, "⚙", 362.0, 141.0, 30.0, 20.0, 0, Action::Settings);
+    button(a, r, "", 350.0, 134.0, 44.0, 28.0, 0, Action::Settings);
+    let settings_zoom = a.button_zoom(Action::Settings);
+    r.centered_text(
+        "⚙",
+        372.0,
+        148.0 - 12.0 * settings_zoom,
+        40.0 * settings_zoom,
+        20.0 * settings_zoom,
+        false,
+        WHITE,
+    );
     shared_header(a, r, w);
     r.restore(clip);
     r.ox = 0.0;
@@ -1816,7 +1826,7 @@ unsafe fn capture_page(a: &mut App, r: &mut Renderer) {
         },
         36.0,
         132.0,
-        346.0,
+        302.0,
         8.0,
         false,
         DIM,

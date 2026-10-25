@@ -1,7 +1,7 @@
 # Luma — UI & Motion Design Guide
 
 Panduan untuk membuat aplikasi lain dengan bahasa visual dan gerakan yang serupa dengan Luma.
-Referensi: implementasi Luma 1.14.0. Dokumen ini bisa disalin ke repository aplikasi baru.
+Referensi: implementasi Luma 1.15.0. Dokumen ini bisa disalin ke repository aplikasi baru.
 
 ## 1. Arah desain
 
@@ -198,10 +198,13 @@ Untuk banyak halaman, gunakan tab atau sidebar yang sesuai skala aplikasi. Titik
 
 ### Notifikasi
 
-Notifikasi berkembang dari wadah yang sudah terlihat. Referensi Luma memakai area simbol di kiri, judul 14 px bold, dan deskripsi sekitar 11 px.
+Notifikasi berkembang dari wadah yang sudah terlihat. Referensi Luma memakai dua mata vektor di kiri, judul 14 px bold, dan deskripsi sekitar 11 px. Avatar selalu mata yang menyesuaikan status, tanpa badge lingkaran. Preview gambar clipboard ditempatkan di kanan agar identitas mata tetap terbaca.
 
 - Durasi transient umumnya 4–5 detik, mengikuti kebutuhan aktivitas.
 - Kondisi yang terus sama tidak terus memulai ulang notifikasi.
+- Mata memiliki ekspresi lokal per kartu, terpisah dari antrean mata idle: volume naik melebar/naik, volume turun merendah, mute menyipit, mikrofon menyimak, download melirik bawah, clipboard bermata centang, offline bingung, charger tersenyum, dan selesai antusias.
+- Gerakan avatar dibatasi 1.6 detik lalu diam; status mikrofon/download yang sama tidak me-reset waktunya. Sakelar ekspresi mematikan gerakan sambil mempertahankan identitas mata. Respons mikrofon/musik bersifat simbolis, tanpa analisis audio.
+- Perubahan volume beruntun memperbarui isi dan mata pada wadah yang sedang terlihat, sehingga morph tidak dimulai ulang setiap penekanan tombol.
 - Catat kondisi awal sebagai baseline yang senyap.
 - Gabungkan event berulang dan burst yang mewakili kejadian yang sama.
 - Tindakan pengguna dan editor yang sedang diisi mendapat prioritas.
@@ -308,7 +311,7 @@ Untuk aplikasi baru:
 - Sediakan akses keyboard untuk tindakan penting dan nama aksesibel pada tombol ikon.
 - Jangan mengandalkan hover atau warna saja untuk menjelaskan fungsi.
 - Periksa kontras, skala DPI, teks panjang, dan ruang antarindikator.
-- Sediakan pilihan **Reduced motion**: hilangkan overshoot dan dekorasi bergerak, dengan transisi singkat atau perubahan langsung. Luma 1.14.0 belum memiliki pengaturan Reduced motion khusus; ini pedoman adaptasi.
+- Sediakan pilihan **Reduced motion**: hilangkan overshoot dan dekorasi bergerak, dengan transisi singkat atau perubahan langsung. Luma 1.15.0 belum memiliki pengaturan Reduced motion khusus; ini pedoman adaptasi.
 - Hentikan frame timer setelah animasi selesai atau indikator tidak terlihat.
 - Kerjakan I/O dan pencarian yang berat di luar jalur render/input.
 - Pakai cache dan daftar yang dibatasi; virtualisasikan daftar panjang.
@@ -395,6 +398,7 @@ Sebelum menyebut aplikasi baru memiliki gaya yang serupa, periksa:
 - [Hover, prioritas interaksi, dan transisi wadah](src/native/main.rs)
 - [Mata idle dan pergantian vertikal](src/native/eyes.rs)
 - [Ekspresi aktivitas](src/native/reactions.rs)
+- [Mata notifikasi dan context-aware](src/native/notice_eyes.rs)
 - [Formulir Water di dalam notch](src/native/water.rs)
 - [Pengaturan](src/native/settings.rs) dan [launcher](src/native/launcher.rs)
 

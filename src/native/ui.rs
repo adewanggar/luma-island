@@ -713,32 +713,20 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
             |color: u32| ((visibility * (color >> 24) as f32) as u32) << 24 | (color & 0xffffff);
         r.ox = left + (w - 360.0) / 2.0;
         r.oy = -5.0 * (1.0 - visibility);
-        if let Some(pose) = a.reactions.pose().filter(|_| a.reaction_visible()) {
-            expression(r, pose, 32.0, 28.0, 0.63, visibility);
-        } else if kind == PeekKind::Clipboard && title == "Image copied" && visibility > 0.7 {
-            r.image("context-clipboard", 16.0, 11.0, 38.0, 38.0, 8.0);
-        } else {
-            r.ring(35.0, 30.0, 20.0, 1.0, tint(MINT), 1.5, false);
-            r.centered_text(
-                match kind {
-                    PeekKind::Clipboard => "↳",
-                    PeekKind::Microphone => "MIC",
-                    _ => "↓",
-                },
-                35.0,
-                19.0,
-                38.0,
-                if kind == PeekKind::Microphone {
-                    9.0
-                } else {
-                    20.0
-                },
-                true,
-                tint(MINT),
-            );
+        let pose = notice_eyes::pose(
+            p.avatar,
+            p.started.elapsed().as_secs_f32(),
+            a.reactions_enabled(),
+        );
+        expression(r, pose, 34., 30., 0.84, visibility);
+        let thumbnail = kind == PeekKind::Clipboard && title == "Image copied";
+        if thumbnail && visibility > 0.7 {
+            r.image("context-clipboard", 304., 12., 36., 36., 8.);
         }
         let width = if kind == PeekKind::Microphone {
             183.0
+        } else if thumbnail {
+            228.0
         } else {
             270.0
         };
@@ -799,20 +787,12 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
         // Keep notification contents centered while its container changes width.
         r.ox = left + (w - 360.0) / 2.0;
         r.oy = -5.0 * (1.0 - visibility);
-        if let Some(pose) = a.reactions.pose().filter(|_| a.reaction_visible()) {
-            expression(r, pose, 32.0, 28.0, 0.63, visibility);
-        } else {
-            r.ring(35.0, 30.0, 22.0, 1.0, tint(p.color), 2.0, false);
-            r.text(
-                if p.water { "♦" } else { "●" },
-                24.0,
-                13.0,
-                30.0,
-                25.0,
-                true,
-                tint(p.color),
-            );
-        }
+        let pose = notice_eyes::pose(
+            p.avatar,
+            p.started.elapsed().as_secs_f32(),
+            a.reactions_enabled(),
+        );
+        expression(r, pose, 34., 30., 0.84, visibility);
         r.text(
             &p.title,
             65.0,
@@ -883,7 +863,19 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
                 .as_ref()
                 .filter(|_| a.state.context_feature(1))
             {
-                r.ellipse(w - 23.0, 12.0, 6.0, 6.0, if mic.muted { RED } else { MINT });
+                let face = if mic.muted {
+                    notice_eyes::Face::Muted
+                } else {
+                    notice_eyes::Face::Listening
+                };
+                expression(
+                    r,
+                    notice_eyes::pose(face, notice_eyes::MOTION_SECONDS, false),
+                    w - 21.,
+                    15.,
+                    0.25,
+                    1.,
+                );
             }
         }
         shared_header(a, r, w);

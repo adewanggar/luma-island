@@ -20,6 +20,7 @@ mod mixer;
 mod model;
 mod motion;
 mod network;
+mod notice_eyes;
 mod overview;
 mod pixels;
 #[cfg(debug_assertions)]
@@ -224,6 +225,8 @@ pub enum PeekKind {
 }
 pub struct Peek {
     pub kind: PeekKind,
+    pub avatar: notice_eyes::Face,
+    pub started: Instant,
     pub title: String,
     pub subtitle: String,
     pub color: u32,
@@ -315,6 +318,7 @@ pub struct App {
     pub last_language: usize,
     pub volume: Option<windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume>,
     pub last_volume: Option<i32>,
+    pub last_brightness: Option<u8>,
     pub last_wheel: Instant,
     pub clipboard: clipboard::History,
     pub capture: capture::Capture,
@@ -430,6 +434,7 @@ impl App {
             last_language: GetKeyboardLayout(0) as usize,
             volume,
             last_volume,
+            last_brightness: None,
             last_wheel: Instant::now() - Duration::from_secs(1),
             clipboard,
             capture,
@@ -542,7 +547,7 @@ impl App {
         ) {
             self.animate();
         }
-        if self.visualizer_visible() {
+        if self.visualizer_visible() || self.notice_animated() {
             self.animate();
         }
         if let Some(mut renderer) = self.renderer.take() {
@@ -1047,6 +1052,33 @@ impl App {
         color: u32,
         water: bool,
     ) {
+        let title = title.into();
+        let subtitle = subtitle.into();
+        let avatar = notice_eyes::Face::notice(&title, &subtitle, water);
+        self.show_peek_with_avatar(title, subtitle, color, water, avatar);
+    }
+    pub fn notice_animated(&self) -> bool {
+        self.reactions_enabled()
+            && self
+                .peek
+                .as_ref()
+                .is_some_and(|p| p.started.elapsed().as_secs_f32() < notice_eyes::MOTION_SECONDS)
+            && !self.expanded
+            && !self.fullscreen
+            && !self.session_locked
+            && !self.game_active
+            && self.settings.is_none()
+            && self.launcher.is_none()
+            && !self.open_anim.is_some_and(|m| m.closing)
+    }
+    pub unsafe fn show_peek_with_avatar(
+        &mut self,
+        title: impl Into<String>,
+        subtitle: impl Into<String>,
+        color: u32,
+        water: bool,
+        avatar: notice_eyes::Face,
+    ) {
         // Keep synthetic control runs independent of system volume/language/power overlays.
         if self.synthetic_input
             || self.settings.is_some()
@@ -1069,15 +1101,36 @@ impl App {
         {
             return;
         }
+        let title = title.into();
+        let subtitle = subtitle.into();
+        let now = Instant::now();
+        if let Some(p) = self
+            .peek
+            .as_mut()
+            .filter(|p| p.kind == PeekKind::Normal && p.title == title)
+        {
+            if !self.open_anim.is_some_and(|m| m.closing) {
+                p.subtitle = subtitle;
+                p.color = color;
+                p.water = water;
+                p.avatar = avatar;
+                p.started = now;
+                p.until = now + Duration::from_secs(if water { 12 } else { 5 });
+                self.draw();
+                return;
+            }
+        }
         let from = self
             .open_anim
             .map(|m| m.size())
             .unwrap_or((self.window_width, self.window_height));
-        self.eyes.update(false, Instant::now());
+        self.eyes.update(false, now);
         self.peek = Some(Peek {
             kind: PeekKind::Normal,
-            title: title.into(),
-            subtitle: subtitle.into(),
+            avatar,
+            started: now,
+            title,
+            subtitle,
             color,
             water,
             until: Instant::now() + Duration::from_secs(if water { 12 } else { 5 }),
@@ -1571,15 +1624,24 @@ impl App {
         changed
     }
     pub unsafe fn context_card(&mut self, kind: PeekKind, title: &str, subtitle: String) {
+        let avatar = notice_eyes::Face::context(
+            kind,
+            self.context.microphone.as_ref().is_some_and(|m| m.muted),
+            self.context.download.as_ref().is_some_and(|d| d.stalled),
+        );
         if self.peek.as_ref().is_some_and(|p| p.kind == kind)
             && !self.open_anim.is_some_and(|m| m.closing)
         {
             let p = self.peek.as_mut().unwrap();
+            if p.avatar != avatar {
+                p.avatar = avatar;
+                p.started = Instant::now();
+            }
             p.title = title.into();
             p.subtitle = subtitle;
             p.until = Instant::now() + Duration::from_secs(3);
         } else {
-            self.show_peek(title, subtitle, MINT, false);
+            self.show_peek_with_avatar(title, subtitle, MINT, false, avatar);
             if let Some(p) = self.peek.as_mut().filter(|p| p.title == title) {
                 p.kind = kind;
                 p.until = Instant::now() + Duration::from_secs(3);
@@ -1899,15 +1961,29 @@ impl App {
             );
         }
         let volume = audio_volume(&self.volume);
-        if volume.is_some() && self.last_volume.is_some() && volume != self.last_volume {
-            self.show_peek("Volume", format!("{}%", volume.unwrap_or(0)), WHITE, false);
-        }
-        self.last_volume = volume;
         let muted = self
             .volume
             .as_ref()
             .and_then(|v| v.GetMute().ok())
             .map(|v| v.as_bool());
+        if let Some(avatar) = notice_eyes::volume(self.last_volume, volume, self.last_muted, muted)
+        {
+            let detail = if let Some(level) = volume {
+                format!(
+                    "{}{level}%",
+                    if muted == Some(true) { "Muted · " } else { "" }
+                )
+            } else {
+                if muted == Some(true) {
+                    "Muted"
+                } else {
+                    "Unmuted"
+                }
+                .into()
+            };
+            self.show_peek_with_avatar("Volume", detail, WHITE, false, avatar);
+        }
+        self.last_volume = volume;
         if muted == Some(true) && self.last_muted == Some(false) {
             self.react(reactions::Mood::Silent);
         }
@@ -1973,6 +2049,7 @@ impl App {
             Instant::now(),
         );
         active |= self.eyes.update(self.eyes_eligible(), Instant::now());
+        active |= self.notice_animated();
         active |= self
             .peek
             .as_ref()
@@ -2102,7 +2179,7 @@ impl App {
                 self.draw();
             }
             103 => {
-                MessageBoxW(self.hwnd,wide("Luma 1.14.0\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
+                MessageBoxW(self.hwnd,wide("Luma 1.15.0\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
             }
             104 => {
                 PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
@@ -2767,7 +2844,11 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                         let level = std::ptr::addr_of!(setting.Data)
                             .cast::<u32>()
                             .read_unaligned();
-                        a.show_peek("Brightness", format!("{level}%"), WHITE, false);
+                        if level<=100 {
+                            let avatar=notice_eyes::brightness(a.last_brightness,level as u8);
+                            a.last_brightness=Some(level as u8);
+                            a.show_peek_with_avatar("Brightness",format!("{level}%"),WHITE,false,avatar);
+                        }
                     }
                 }
             }

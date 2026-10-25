@@ -41,6 +41,7 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
         mixer_check(a, &mut results)?;
         widgets::ui_check(a, &mut results)?;
         widget_builder::ui_check(a, &mut results)?;
+        notice_eyes::ui_check(a, &mut results)?;
         activity_check(a, &mut results)?;
         a.page = 2;
         a.hover = false;
@@ -167,6 +168,7 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
         let intermediate = a.open_anim.unwrap().size();
         a.show_peek("Network", "Connected", MINT, false);
         assert!((a.open_anim.unwrap().from.0 - intermediate.0).abs() < 3.0);
+        a.peek.as_mut().unwrap().started = Instant::now() - Duration::from_secs(2);
         a.open_anim.as_mut().unwrap().start = Instant::now() - Duration::from_millis(400);
         a.animation_tick();
         assert!(a.peek.is_some() && a.open_anim.is_none() && !a.frame_clock.active());

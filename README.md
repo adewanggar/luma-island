@@ -1,4 +1,4 @@
-# Luma 1.14.0
+# Luma 1.15.0
 
 Desktop notch untuk Windows, dibangun ulang memakai **Rust dan API Windows native** berdasarkan analisis MCP REA + Ghidra terhadap aplikasi referensi. Nama, ikon, dan ilustrasi kini memakai identitas **Luma**. Source utama ada di `src/native`; runtime aplikasi tidak memakai WPF, .NET, Electron, atau WebView.
 
@@ -104,9 +104,15 @@ Buka **Settings → Appearance**. Preview mata vektor di kiri melirik dan berked
 
 Warna diterapkan pada mata idle/ekspresi, baterai, pilihan aktif, progres aksen utama, sakelar, seleksi dan tombol utama. Latar hitam dan warna informasi/error/rekaman mempertahankan fungsinya. Profil lama memakai Mint secara otomatis. Preview memakai renderer vektor native dan gerakan idle yang sama, tanpa WebView atau worker tambahan. Timer 60 Hz preview hanya aktif selama Appearance terlihat, lalu berhenti ketika tab ditinggalkan, pengaturan ditutup, layar tersembunyi atau sesi dikunci. Referensi SVG yang bisa dipakai ulang ada di `assets/luma-theme-eyes.svg`.
 
+## Mata pada notifikasi dan context-aware
+
+Semua avatar notifikasi memakai dua mata Luma yang mengikuti tema. Volume naik membuat mata membesar dan naik sedikit, volume turun membuatnya merendah, sedangkan mute menyipitkan mata. Brightness terang/redup memakai respons serupa. Mikrofon aktif memakai mata menyimak, download melirik ke bawah, download tertunda tampak menunggu, clipboard memakai mata centang, koneksi terputus tampak bingung, charger tersambung tersenyum, dan perangkat baru/download selesai memakai mata antusias. Notifikasi lain tetap memakai mata; tidak ada badge lingkaran pengganti.
+
+Gerakan berlangsung paling lama 1.6 detik, lalu ekspresi diam selama kartu masih terlihat. Pembaruan status mikrofon/download tidak mengulang gerakan kecuali ekspresinya berubah. Menonaktifkan **Activity expressions** atau **Context-aware** mempertahankan mata statis pada notifikasi yang masih aktif. Preview gambar clipboard ada di kanan; tombol mikrofon dan progres download tetap berfungsi. Gerakan ini respons visual terhadap status, tanpa analisis suara atau worker tambahan.
+
 ## Ekspresi aktivitas Windows
 
-Atur **Activity expressions** di **Settings → General**. Ekspresi mengikuti sakelar Context-aware dan fitur terkait. Gerakan memakai vektor, tanpa gambar tambahan atau sampling audio. Mata bergulir menggantikan jam atau tampil di sisi notifikasi, lalu kembali setelah 1.6–4 detik. Ekspresi mengetik dan Night Light memiliki sakelar masing-masing di Settings → Context. Hover dan editor mendapat prioritas; mode game serta perekaman tetap tenang. Pada mode garis browser, ekspresi dapat muncul bersama notifikasi yang sedang terbuka. Antrean dibatasi satu ekspresi berikutnya, kedaluwarsa setelah 8 detik dan memiliki cooldown.
+Atur **Activity expressions** di **Settings → General**. Ekspresi mengikuti sakelar Context-aware dan fitur terkait. Gerakan memakai vektor, tanpa gambar tambahan atau sampling audio. Ekspresi idle bergulir menggantikan jam, lalu kembali setelah 1.6–4 detik. Avatar kartu notifikasi mengikuti statusnya sendiri dengan gerakan singkat, lalu diam sampai kartu menutup. Ekspresi mengetik dan Night Light memiliki sakelar masing-masing di Settings → Context. Hover dan editor mendapat prioritas; mode game serta perekaman tetap tenang. Pada mode garis browser, ekspresi dapat muncul bersama notifikasi yang sedang terbuka. Antrean dibatasi satu ekspresi berikutnya, kedaluwarsa setelah 8 detik dan memiliki cooldown.
 
 | Pemicu | Respons |
 | --- | --- |

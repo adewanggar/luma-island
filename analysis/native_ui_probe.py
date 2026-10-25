@@ -58,10 +58,19 @@ def send(h, msg, wp=0, lp=0):
     if msg in (0x200,0x2A3,0x201,0x202,0x205,0x20A,0x20E):wp|=0x40000000
     u.SendMessageW(h, msg, wp, lp)
 
+def ui():
+    # Nested COM startup may expose the window before App accepts input.
+    # Require a fresh response from the owned synthetic profile.
+    path=root/'ui-state.json'
+    path.unlink(missing_ok=True)
+    send(hwnd,0x8014)
+    return json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
+
+
 def hover():
     send(hwnd, 0x2A3)
     send(hwnd, 0x200, 0, 320 | (15 << 16))
-    time.sleep(.55)
+    wait_until(lambda:ui().get('expanded') and not ui().get('animating'))
 
 def click(x, y):
     send(hwnd, 0x201, 1, x | (y << 16))
@@ -78,6 +87,7 @@ def select_dot(target,current):
     start=320-(15+(count-1)*8.5)/2
     x=start+target*8.5+(11 if current<target else 0)+(7.5 if current==target else 2)
     click(int(x+.5),155)
+    wait_until(lambda:ui().get('page')==target and not ui().get('animating'))
 
 def state():
     return json.loads((root / 'state.json').read_text(encoding='utf-8'))
@@ -120,6 +130,7 @@ def type_inline(text):
 hwnd = None
 try:
     hwnd = find('Luma')
+    wait_until(lambda:bool(ui()))
     rect = w.RECT()
     u.GetWindowRect(hwnd, c.byref(rect))
     hover()

@@ -1,7 +1,7 @@
 # Luma — UI & Motion Design Guide
 
 Panduan untuk membuat aplikasi lain dengan bahasa visual dan gerakan yang serupa dengan Luma.
-Referensi: implementasi Luma 1.15.0. Dokumen ini bisa disalin ke repository aplikasi baru.
+Referensi: implementasi Luma 1.15.1. Dokumen ini bisa disalin ke repository aplikasi baru.
 
 ## 1. Arah desain
 
@@ -201,6 +201,7 @@ Untuk banyak halaman, gunakan tab atau sidebar yang sesuai skala aplikasi. Titik
 Notifikasi berkembang dari wadah yang sudah terlihat. Referensi Luma memakai dua mata vektor di kiri, judul 14 px bold, dan deskripsi sekitar 11 px. Avatar selalu mata yang menyesuaikan status, tanpa badge lingkaran. Preview gambar clipboard ditempatkan di kanan agar identitas mata tetap terbaca.
 
 - Durasi transient umumnya 4–5 detik, mengikuti kebutuhan aktivitas.
+- Preview clipboard lebih singkat: 1.2 detik sebelum transisi tutup. Saat browser aktif, pertahankan garis notch dan simpan riwayat tanpa preview yang menutupi bar tab; masuk ke browser menutup preview copy yang sedang terlihat.
 - Kondisi yang terus sama tidak terus memulai ulang notifikasi.
 - Mata memiliki ekspresi lokal per kartu, terpisah dari antrean mata idle: volume naik melebar/naik, volume turun merendah, mute menyipit, mikrofon menyimak, download melirik bawah, clipboard bermata centang, offline bingung, charger tersenyum, dan selesai antusias.
 - Gerakan avatar dibatasi 1.6 detik lalu diam; status mikrofon/download yang sama tidak me-reset waktunya. Sakelar ekspresi mematikan gerakan sambil mempertahankan identitas mata. Respons mikrofon/musik bersifat simbolis, tanpa analisis audio.
@@ -311,7 +312,7 @@ Untuk aplikasi baru:
 - Sediakan akses keyboard untuk tindakan penting dan nama aksesibel pada tombol ikon.
 - Jangan mengandalkan hover atau warna saja untuk menjelaskan fungsi.
 - Periksa kontras, skala DPI, teks panjang, dan ruang antarindikator.
-- Sediakan pilihan **Reduced motion**: hilangkan overshoot dan dekorasi bergerak, dengan transisi singkat atau perubahan langsung. Luma 1.15.0 belum memiliki pengaturan Reduced motion khusus; ini pedoman adaptasi.
+- Sediakan pilihan **Reduced motion**: hilangkan overshoot dan dekorasi bergerak, dengan transisi singkat atau perubahan langsung. Luma 1.15.1 belum memiliki pengaturan Reduced motion khusus; ini pedoman adaptasi.
 - Hentikan frame timer setelah animasi selesai atau indikator tidak terlihat.
 - Kerjakan I/O dan pencarian yang berat di luar jalur render/input.
 - Pakai cache dan daftar yang dibatasi; virtualisasikan daftar panjang.

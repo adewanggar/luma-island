@@ -267,6 +267,58 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
         a.action(Action::ContextOpen, 0.0);
         assert_eq!(a.page, 5);
         assert!(a.expanded && a.peek.is_none());
+        let copied = clipboard::Entry {
+            id: "short-copy-fixture".into(),
+            kind: "text".into(),
+            text: "A short preview".into(),
+            at: Local::now(),
+            pinned: false,
+            width: 0,
+            height: 0,
+        };
+        a.expanded = false;
+        a.open_anim = None;
+        a.clipboard.new_preview = Some(copied.clone());
+        a.poll_clipboard();
+        let deadline = a.peek.as_ref().unwrap().until;
+        assert!(deadline.saturating_duration_since(Instant::now()) <= CLIPBOARD_PREVIEW_DURATION);
+        a.clipboard_preview_timeout();
+        assert!(!a.open_anim.unwrap().closing); // Early/queued timer cannot dismiss a newer copy.
+        a.peek.as_mut().unwrap().until = Instant::now() - Duration::from_millis(1);
+        a.clipboard_preview_timeout();
+        assert!(a.open_anim.unwrap().closing);
+        a.open_anim.as_mut().unwrap().start = Instant::now() - Duration::from_millis(400);
+        a.animation_tick();
+        assert!(a.peek.is_none());
+        a.show_peek("Network", "Connected", MINT, false);
+        a.clipboard_preview_timeout();
+        assert_eq!(a.peek.as_ref().unwrap().title, "Network");
+        assert!(!a.open_anim.unwrap().closing);
+        a.peek = None;
+        a.open_anim = None;
+        results.push("PASS copy previews use a 1.2-second deadline independent of the idle tick; early timers preserve newer copies and never dismiss unrelated notices".into());
+        a.browser_active = true;
+        a.clipboard.new_preview = Some(copied.clone());
+        a.poll_clipboard();
+        a.draw();
+        assert!(a.peek.is_none() && !a.expanded && a.window_width == 112. && a.window_height == 5.);
+        assert!(a.clipboard.new_preview.is_none());
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join("screenshots/browser-copy-unobstructed.png"))?;
+        a.browser_active = false;
+        a.clipboard.new_preview = Some(copied);
+        a.poll_clipboard();
+        assert_eq!(a.peek.as_ref().unwrap().kind, PeekKind::Clipboard);
+        a.browser_active = true;
+        a.dismiss_browser_clipboard();
+        assert!(a.open_anim.unwrap().closing && a.open_anim.unwrap().to == (112., 5.));
+        a.open_anim.as_mut().unwrap().start = Instant::now() - Duration::from_millis(400);
+        a.animation_tick();
+        assert!(a.peek.is_none());
+        a.browser_active = false;
+        results.push("PASS copying in a browser keeps the thin line clear of tabs; entering a browser dismisses an existing copy preview to the line".into());
         a.expanded = false;
         a.open_anim = None;
         a.context.microphone = Some(context::Microphone {

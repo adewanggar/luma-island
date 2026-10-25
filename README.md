@@ -1,4 +1,4 @@
-# Luma 1.15.0
+# Luma 1.15.1
 
 Desktop notch untuk Windows, dibangun ulang memakai **Rust dan API Windows native** berdasarkan analisis MCP REA + Ghidra terhadap aplikasi referensi. Nama, ikon, dan ilustrasi kini memakai identitas **Luma**. Source utama ada di `src/native`; runtime aplikasi tidak memakai WPF, .NET, Electron, atau WebView.
 
@@ -105,6 +105,9 @@ Buka **Settings → Appearance**. Preview mata vektor di kiri melirik dan berked
 Warna diterapkan pada mata idle/ekspresi, baterai, pilihan aktif, progres aksen utama, sakelar, seleksi dan tombol utama. Latar hitam dan warna informasi/error/rekaman mempertahankan fungsinya. Profil lama memakai Mint secara otomatis. Preview memakai renderer vektor native dan gerakan idle yang sama, tanpa WebView atau worker tambahan. Timer 60 Hz preview hanya aktif selama Appearance terlihat, lalu berhenti ketika tab ditinggalkan, pengaturan ditutup, layar tersembunyi atau sesi dikunci. Referensi SVG yang bisa dipakai ulang ada di `assets/luma-theme-eyes.svg`.
 
 ## Mata pada notifikasi dan context-aware
+
+Preview copy di desktop menutup otomatis setelah sekitar **1.2 detik**, dengan transisi penutupan singkat. Saat browser aktif, preview copy tidak memperlebar notch sehingga tab tetap terjangkau; riwayat Clipboard tetap dikumpulkan sesuai pengaturan. Beralih ke browser juga menutup preview copy yang masih terlihat. Itemnya bisa dibuka kembali lewat halaman Clipboard.
+
 
 Semua avatar notifikasi memakai dua mata Luma yang mengikuti tema. Volume naik membuat mata membesar dan naik sedikit, volume turun membuatnya merendah, sedangkan mute menyipitkan mata. Brightness terang/redup memakai respons serupa. Mikrofon aktif memakai mata menyimak, download melirik ke bawah, download tertunda tampak menunggu, clipboard memakai mata centang, koneksi terputus tampak bingung, charger tersambung tersenyum, dan perangkat baru/download selesai memakai mata antusias. Notifikasi lain tetap memakai mata; tidak ada badge lingkaran pengganti.
 

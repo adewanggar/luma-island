@@ -76,6 +76,8 @@ pub const PAGE_COUNT: usize = 11;
 pub const WM_MIXER_READY: u32 = WM_APP + 18;
 pub const WM_WIDGETS_READY: u32 = WM_APP + 19;
 const WM_TEST_STATE: u32 = WM_APP + 20;
+const CLIPBOARD_PREVIEW_TIMER: usize = 7;
+const CLIPBOARD_PREVIEW_DURATION: Duration = Duration::from_millis(1200);
 pub const WM_SETTINGS: u32 = WM_APP + 9;
 pub const WM_CONTEXT_READY: u32 = WM_APP + 10;
 pub const WM_LAUNCHER: u32 = WM_APP + 11;
@@ -508,6 +510,7 @@ impl App {
         self.last_foreground_pid = pid;
         let previous = self.compact();
         self.browser_active = foreground::browser_pid(pid);
+        self.dismiss_browser_clipboard();
         let path = foreground::process_image(pid).unwrap_or_default();
         let mut class = [0u16; 128];
         let n = GetClassNameW(hwnd, class.as_mut_ptr(), 128);
@@ -1569,10 +1572,38 @@ impl App {
         self.save();
         self.draw();
     }
+    pub unsafe fn dismiss_browser_clipboard(&mut self) {
+        if self.browser_active
+            && self
+                .peek
+                .as_ref()
+                .is_some_and(|p| p.kind == PeekKind::Clipboard)
+        {
+            self.dismiss_peek();
+        }
+    }
+    pub unsafe fn clipboard_preview_timeout(&mut self) {
+        KillTimer(self.hwnd, CLIPBOARD_PREVIEW_TIMER);
+        if let Some(p) = self.peek.as_ref().filter(|p| p.kind == PeekKind::Clipboard) {
+            let now = Instant::now();
+            if now < p.until {
+                // A newer copy owns the deadline; ignore an already queued old timer message.
+                SetTimer(
+                    self.hwnd,
+                    CLIPBOARD_PREVIEW_TIMER,
+                    (p.until - now).as_millis().clamp(1, u32::MAX as u128) as u32,
+                    None,
+                );
+            } else {
+                self.dismiss_peek();
+            }
+        }
+    }
     pub unsafe fn poll_clipboard(&mut self) -> bool {
         let changed = self.clipboard.poll();
         if let Some(entry) = self.clipboard.new_preview.take() {
             if self.state.context_feature(0)
+                && !self.browser_active
                 && self.launcher.is_none()
                 && !self.expanded
                 && self.dialog.is_null()
@@ -1606,7 +1637,13 @@ impl App {
                 }
                 if let Some(p) = self.peek.as_mut().filter(|p| p.title == title) {
                     p.kind = PeekKind::Clipboard;
-                    p.until = Instant::now() + Duration::from_secs(4);
+                    p.until = Instant::now() + CLIPBOARD_PREVIEW_DURATION;
+                    SetTimer(
+                        self.hwnd,
+                        CLIPBOARD_PREVIEW_TIMER,
+                        CLIPBOARD_PREVIEW_DURATION.as_millis() as u32,
+                        None,
+                    );
                 }
                 if let Some(r) = &mut self.renderer {
                     r.remove_image("context-clipboard");
@@ -2179,7 +2216,7 @@ impl App {
                 self.draw();
             }
             103 => {
-                MessageBoxW(self.hwnd,wide("Luma 1.15.0\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
+                MessageBoxW(self.hwnd,wide("Luma 1.15.1\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
             }
             104 => {
                 PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
@@ -2390,7 +2427,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
         match msg {
             WM_INPUT => a.raw_keyboard(l),
             WM_TIMER => {
-                if w == 6 {
+                if w == CLIPBOARD_PREVIEW_TIMER {
+                    a.clipboard_preview_timeout();
+                } else if w == 6 {
                     overview::search(a);
                 } else if w == 5 {
                     KillTimer(hwnd, 5);

@@ -7,6 +7,7 @@ pub const MOTION_SECONDS: f32 = 1.6;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Face {
     Neutral,
+    Welcome,
     VolumeUp(u8),
     VolumeDown(u8),
     Muted,
@@ -33,6 +34,7 @@ impl Face {
     pub fn name(self) -> &'static str {
         match self {
             Self::Neutral => "neutral",
+            Self::Welcome => "welcome",
             Self::VolumeUp(_) => "volume-up",
             Self::VolumeDown(_) => "volume-down",
             Self::Muted => "muted",
@@ -61,6 +63,7 @@ impl Face {
             return Self::Water;
         }
         match title {
+            "Welcome" => Self::Welcome,
             "Network" | "Wi-Fi" => {
                 if subtitle.eq_ignore_ascii_case("Connected") {
                     Self::Connected
@@ -136,12 +139,19 @@ pub fn volume(
         Face::VolumeDown(after.clamp(0, 100) as u8)
     })
 }
-pub fn brightness(previous: Option<u8>, current: u8) -> Face {
-    if previous.is_some_and(|old| current < old) {
-        Face::Dimmer(current.min(100))
-    } else {
-        Face::Brighter(current.min(100))
+pub fn brightness(previous: Option<u8>, current: u8) -> Option<Face> {
+    if current > 100 {
+        return None;
     }
+    let old = previous?;
+    if old == current {
+        return None;
+    }
+    Some(if current < old {
+        Face::Dimmer(current)
+    } else {
+        Face::Brighter(current)
+    })
 }
 fn blink(t: f32, centers: &[f32]) -> f32 {
     centers.iter().fold(0f32, |v, c| {
@@ -172,6 +182,13 @@ pub fn pose(face: Face, elapsed: f32, animated: bool) -> Pose {
     let mut close = 0.;
     match face {
         Face::Neutral => close = blink(t, &[0.6]),
+        Face::Welcome => {
+            p.smile = 0.9 + 0.1 * pulse;
+            p.width = 11. + pulse;
+            p.height = 16.;
+            p.y = -2.5 * pulse;
+            close = blink(t, &[0.55, 0.95]);
+        }
         Face::VolumeUp(level) => {
             let n = level.min(100) as f32 / 100.;
             p.width = 10. + 2. * n + pulse;
@@ -470,6 +487,74 @@ pub unsafe fn ui_check(a: &mut crate::App, results: &mut Vec<String>) -> Result<
     Ok(())
 }
 
+pub unsafe fn welcome_check(a: &mut crate::App, results: &mut Vec<String>) -> Result<(), String> {
+    use crate::*;
+    let state = a.state.clone();
+    let saved = (
+        a.synthetic_input,
+        a.browser_active,
+        a.page,
+        a.expanded,
+        a.hover,
+    );
+    let peek = a.peek.take();
+    let media = std::mem::take(&mut a.media);
+    let reactions = std::mem::take(&mut a.reactions);
+    a.synthetic_input = false;
+    a.browser_active = true;
+    a.expanded = false;
+    a.hover = false;
+    a.state.context_aware = true;
+    a.state.expressions = true;
+    a.state.mascot = false;
+    a.open_anim = None;
+    a.closing = None;
+    a.welcome();
+    assert_eq!(a.peek.as_ref().unwrap().title, "Welcome");
+    assert_eq!(a.peek.as_ref().unwrap().avatar, Face::Welcome);
+    let deadline = a.peek.as_ref().unwrap().until;
+    assert!(deadline.saturating_duration_since(Instant::now()) > Duration::from_millis(1500));
+    a.show_peek("Brightness", "60%", WHITE, false);
+    assert_eq!(a.peek.as_ref().unwrap().title, "Welcome");
+    assert_eq!(a.peek.as_ref().unwrap().until, deadline);
+    a.peek.as_mut().unwrap().started = Instant::now() - Duration::from_millis(700);
+    a.open_anim = None;
+    a.draw();
+    a.renderer
+        .as_ref()
+        .unwrap()
+        .save_png(&a.store.root.join("screenshots/welcome.png"))?;
+    a.peek.as_mut().unwrap().until = Instant::now() - Duration::from_millis(1);
+    a.preview_timeout();
+    assert!(a.open_anim.unwrap().closing);
+    a.open_anim.as_mut().unwrap().start = Instant::now() - Duration::from_millis(400);
+    a.animation_tick();
+    assert!(a.peek.is_none() && !a.expanded && !a.frame_clock.active());
+    results.push("PASS startup Welcome uses happy themed eyes, retains its brief greeting in browser context, resists startup status overlays and closes without an idle frame loop".into());
+    a.welcome();
+    a.open();
+    assert!(a.peek.is_none() && a.expanded);
+    results.push(
+        "PASS pointer interaction can interrupt Welcome and open the notch immediately".into(),
+    );
+    a.state = state;
+    (
+        a.synthetic_input,
+        a.browser_active,
+        a.page,
+        a.expanded,
+        a.hover,
+    ) = saved;
+    a.peek = peek;
+    a.media = media;
+    a.reactions = reactions;
+    a.open_anim = None;
+    a.closing = None;
+    a.frame_clock.stop();
+    a.draw();
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -522,12 +607,17 @@ mod tests {
             Face::notice("future notification", "hello", false),
             Face::Neutral
         );
-        assert_eq!(brightness(Some(70), 30), Face::Dimmer(30));
+        assert_eq!(brightness(None, 70), None);
+        assert_eq!(brightness(Some(70), 70), None);
+        assert_eq!(brightness(Some(70), 30), Some(Face::Dimmer(30)));
+        assert_eq!(brightness(Some(30), 70), Some(Face::Brighter(70)));
+        assert_eq!(brightness(Some(30), 255), None);
     }
     #[test]
     fn eyes_are_bounded_and_hold_their_identity_after_animation_ends() {
         for face in [
             Face::Neutral,
+            Face::Welcome,
             Face::VolumeUp(100),
             Face::VolumeDown(0),
             Face::Muted,

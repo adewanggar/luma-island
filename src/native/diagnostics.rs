@@ -42,6 +42,7 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
         widgets::ui_check(a, &mut results)?;
         widget_builder::ui_check(a, &mut results)?;
         notice_eyes::ui_check(a, &mut results)?;
+        notice_eyes::welcome_check(a, &mut results)?;
         activity_check(a, &mut results)?;
         a.page = 2;
         a.hover = false;

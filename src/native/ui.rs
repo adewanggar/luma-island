@@ -1839,9 +1839,25 @@ unsafe fn water(a: &mut App, r: &mut Renderer) {
 unsafe fn shelf(a: &mut App, r: &mut Renderer) {
     if a.state.shelf.is_empty() {
         r.text("↗", 36.0, 53.0, 36.0, 27.0, false, MINT);
-        r.text("Drop files here", 80.0, 49.0, 215.0, 14.0, true, WHITE);
         r.text(
-            "Drag out or click to open.",
+            if a.shelf_drag_active {
+                "Release to add files"
+            } else {
+                "Drop files here"
+            },
+            80.0,
+            49.0,
+            215.0,
+            14.0,
+            true,
+            WHITE,
+        );
+        r.text(
+            if a.shelf_drag_active {
+                "Release anywhere inside the notch."
+            } else {
+                "Drag out or click to open."
+            },
             80.0,
             75.0,
             214.0,

@@ -1,4 +1,4 @@
-# Luma 1.15.2
+# Luma 1.16.0
 
 Desktop notch untuk Windows, dibangun ulang memakai **Rust dan API Windows native** berdasarkan analisis MCP REA + Ghidra terhadap aplikasi referensi. Nama, ikon, dan ilustrasi kini memakai identitas **Luma**. Source utama ada di `src/native`; runtime aplikasi tidak memakai WPF, .NET, Electron, atau WebView.
 
@@ -104,6 +104,12 @@ Buka **Settings → Appearance**. Preview mata vektor di kiri melirik dan berked
 
 Warna diterapkan pada mata idle/ekspresi, baterai, pilihan aktif, progres aksen utama, sakelar, seleksi dan tombol utama. Latar hitam dan warna informasi/error/rekaman mempertahankan fungsinya. Profil lama memakai Mint secara otomatis. Preview memakai renderer vektor native dan gerakan idle yang sama, tanpa WebView atau worker tambahan. Timer 60 Hz preview hanya aktif selama Appearance terlihat, lalu berhenti ketika tab ditinggalkan, pengaturan ditutup, layar tersembunyi atau sesi dikunci. Referensi SVG yang bisa dipakai ulang ada di `assets/luma-theme-eyes.svg`.
 
+## File Shelf saat drag dan sapaan awal
+
+Seret file atau folder lokal ke notch: halaman **File Shelf** otomatis terbuka sebelum file dilepas, termasuk dari mode garis browser. Notch tetap terbuka selama drag berada di atasnya. Lepaskan file di dalam notch untuk menyimpan referensinya; ripple lembut muncul dari titik drop, mengikuti warna tema dan memudar dalam 600 ms. File aslinya tetap di tempatnya. Membatalkan drag atau menyeret keluar mengembalikan perilaku penutupan otomatis. Fitur Shelf yang dimatikan, data drag yang tidak didukung, atau formulir yang sedang diedit tidak diambil alih.
+
+Setiap aplikasi benar-benar mulai kembali, notch menampilkan **Welcome** dengan mata bahagia selama sekitar 1.8 detik, lalu kembali ke tampilan biasa. Hover dapat langsung membuka notch. Membuka Settings/Launcher secara langsung tetap menuju panel yang diminta. Pembacaan brightness pertama dari Windows menjadi baseline senyap, dan nilai yang berulang tidak memunculkan notifikasi; perubahan brightness berikutnya tetap ditampilkan.
+
 ## Mata pada notifikasi dan context-aware
 
 Preview copy tetap muncul di desktop maupun browser selama sekitar **0.7 detik**, kemudian menutup dalam **180 ms** (total sekitar 0.9 detik sejak mulai terbuka). Notifikasi sesaat lain yang muncul ketika browser aktif juga memakai durasi singkat ini. Riwayat Clipboard tetap dikumpulkan sesuai pengaturan dan dapat dibuka kembali lewat halaman Clipboard. Kartu kontrol mikrofon dan progres download mengikuti kebijakan konteksnya sendiri.
@@ -152,7 +158,7 @@ Night Light dipantau lewat notifikasi perubahan registry dan parser terbatas unt
 - Musik Windows SMTC: judul, artis, sampul, play/pause, previous/next, seek, dan panel lirik LRCLIB. Pencarian YouTube memisahkan artis/judul dari nama kanal dan menghapus label seperti Official Music Video. Versi lagu dan durasi membantu memilih hasil. Lirik tanpa timestamp tetap bisa dibaca dengan scroll; hanya lirik bertimestamp yang dapat dipakai untuk seek. Gangguan koneksi dan layanan sibuk memiliki pesan terpisah dengan klik untuk mencoba lagi. Pencarian berjalan di worker tersendiri agar kontrol musik tetap merespons.
 - Pomodoro: 25 menit fokus, 5 menit jeda pendek, 15 menit jeda panjang setelah empat sesi; pause, reset dan bunyi akhir.
 - Air minum: botol, target harian, jam pengingat, catatan, progres, grafik per jam dan snooze. **Settings** di halaman Water membuka formulir di dalam notch, dengan Save/Cancel, Tab, Enter, Esc, validasi dan konfirmasi reset catatan hari ini. Default 500 ml / 2000 ml / 08:00–17:00.
-- Shelf: drop file/folder, buka, drag keluar, hapus referensi dan clear. Penghapusan referensi tidak menghapus file aslinya.
+- Shelf: drag file/folder ke notch untuk otomatis membuka halaman Shelf; drop memicu ripple dari posisi pelepasan. Mendukung buka, drag keluar, hapus referensi dan clear. Penghapusan referensi tidak menghapus file aslinya.
 - Tugas: tambah dan edit langsung di dalam notch, kolom judul dan pengingat, Save/Cancel, selesai, hapus lewat klik kanan serta jumlah selesai hari ini. Mendukung Tab, Enter, Escape, panah, Home/End, seleksi, Unicode dan clipboard Ctrl+A/C/X/V. Notch tetap terbuka saat mengisi formulir.
 - Clipboard: halaman keenam menyimpan teks Unicode, URL, serta gambar yang disalin selama Luma berjalan. Klik baris untuk menyalin ulang, bintang untuk pin/unpin, dan × untuk menghapus satu item. Roda mouse menggulir daftar. Maksimal 100 item dengan 25 pin; gambar tersimpan di disk dan hanya tiga thumbnail yang di-cache.
 - Capture: halaman ketujuh menyediakan Select area dan Full screen untuk PNG, serta Screen/Area untuk merekam MP4 H.264. Escape atau klik kanan membatalkan seleksi. Durasi dan titik merah tetap terlihat pada notch tertutup, termasuk mode minimal. Stop tersedia di notch, tray, serta Ctrl+Shift+R bila kombinasi tersebut tersedia. Keluar aplikasi menyelesaikan file MP4 yang sedang direkam.

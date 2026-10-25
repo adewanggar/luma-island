@@ -370,7 +370,7 @@ impl Renderer {
         }
         GdipDeletePath(path);
     }
-    pub unsafe fn notch(&self, x: f32, w: f32, h: f32, r: f32) {
+    unsafe fn notch_path(&self, x: f32, w: f32, h: f32, r: f32) -> Gp {
         let mut p = null_mut();
         GdipCreatePath(0, &mut p);
         let e = if h > 60.0 { 22.0 } else { 10.0 };
@@ -393,6 +393,29 @@ impl Renderer {
         GdipAddPathLine(p, x, h - r, x, e);
         GdipAddPathBezier(p, x, e, x, e * 0.3, x - e * 0.3, 0.0, x - e, 0.0);
         GdipClosePathFigure(p);
+        p
+    }
+    pub unsafe fn clip_notch(&self, x: f32, w: f32, h: f32, r: f32) {
+        let p = self.notch_path(x, w, h, r);
+        GdipSetClipPath(self.g, p, 1);
+        GdipDeletePath(p);
+    }
+    pub unsafe fn circle_outline(&self, x: f32, y: f32, radius: f32, color: u32, width: f32) {
+        let pen = self.pen(color, width);
+        GdipDrawArc(
+            self.g,
+            pen,
+            x - radius + self.ox,
+            y - radius + self.oy,
+            radius * 2.,
+            radius * 2.,
+            0.,
+            360.,
+        );
+        GdipDeletePen(pen);
+    }
+    pub unsafe fn notch(&self, x: f32, w: f32, h: f32, r: f32) {
+        let p = self.notch_path(x, w, h, r);
         let b = self.brush(0xff000000);
         GdipFillPath(self.g, b, p);
         GdipDeleteBrush(b);

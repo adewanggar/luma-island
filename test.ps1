@@ -28,6 +28,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Native Daily Overview failed' }
     & python (Join-Path $PSScriptRoot 'analysis\native_shelf_probe.py') $app (Join-Path $root 'shelf')
     if ($LASTEXITCODE -ne 0) { throw 'Shelf picker hover recovery failed' }
+    & python (Join-Path $PSScriptRoot 'analysis\native_startup_probe.py') $app (Join-Path $root 'startup')
+    if ($LASTEXITCODE -ne 0) { throw 'Startup greeting failed' }
     & python (Join-Path $PSScriptRoot 'analysis\native_browser_probe.py') $app (Join-Path $root 'browser')
     if ($LASTEXITCODE -ne 0) { throw 'Browser foreground behavior failed' }
     & python (Join-Path $PSScriptRoot 'analysis\native_settings_probe.py') $app (Join-Path $root 'settings')
@@ -36,11 +38,15 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Launcher controls failed' }
     & python (Join-Path $PSScriptRoot 'analysis\native_widgets_probe.py') $app (Join-Path $root 'widgets-native')
     if ($LASTEXITCODE -ne 0) { throw 'Widget marketplace controls failed' }
-    foreach ($mode in @('clipboard','capture','context','launcher','activity','monitor','mixer')) {
+    foreach ($mode in @('clipboard','capture','context','launcher','activity','monitor','mixer','shelf-drag')) {
         $env:LUMA_DATA = Join-Path $root ($mode + '-integration')
-        $integration = Start-Process -FilePath $app -ArgumentList ('--' + $mode + '-test') -PassThru -WindowStyle Hidden
+        New-Item -ItemType Directory -Force $env:LUMA_DATA | Out-Null
+        $integration = Start-Process -FilePath $app -ArgumentList ('--' + $mode + '-test') -PassThru -WindowStyle Hidden -RedirectStandardError (Join-Path $env:LUMA_DATA 'stderr.txt')
         $integrationTimeout = if ($mode -eq 'activity') { 45000 } else { 35000 }
-        if (-not $integration.WaitForExit($integrationTimeout) -or $integration.ExitCode -ne 0) { throw "$mode integration failed: $root" }
+        if (-not $integration.WaitForExit($integrationTimeout) -or $integration.ExitCode -ne 0) {
+            Get-Content (Join-Path $env:LUMA_DATA 'stderr.txt') -ErrorAction SilentlyContinue
+            throw "$mode integration failed: $root"
+        }
         Get-Content (Join-Path $env:LUMA_DATA ($mode + '-test-results.txt'))
     }
     $fixtureData = Join-Path $root 'fixture'

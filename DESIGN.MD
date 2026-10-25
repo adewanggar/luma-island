@@ -1,7 +1,7 @@
 # Luma — UI & Motion Design Guide
 
 Panduan untuk membuat aplikasi lain dengan bahasa visual dan gerakan yang serupa dengan Luma.
-Referensi: implementasi Luma 1.15.2. Dokumen ini bisa disalin ke repository aplikasi baru.
+Referensi: implementasi Luma 1.16.0. Dokumen ini bisa disalin ke repository aplikasi baru.
 
 ## 1. Arah desain
 
@@ -196,6 +196,16 @@ Untuk banyak halaman, gunakan tab atau sidebar yang sesuai skala aplikasi. Titik
 - Gunakan persentase hanya ketika total pekerjaan diketahui.
 - Status rekaman menampilkan titik merah dan durasi; informasi ini tetap mendapat ruang pada mode minimal.
 
+### Drag file dan feedback drop
+
+Hover file yang didukung membuka halaman Shelf melalui event drag Windows, tanpa menunggu drop. Pertahankan wadah selama drag berlangsung; DragLeave/cancel melepas penahanan itu agar notch kembali menutup. Jangan mengganti formulir yang sedang diedit atau mengaktifkan fitur yang telah dimatikan.
+
+Feedback drop berasal dari koordinat pelepasan pointer, dikonversi ke logical pixel. Gunakan dua gelombang tipis dengan jeda 80 ms, radius sekitar 5–103 px, ease-out cubic dan alpha kuadratik yang turun ke nol dalam 600 ms. Warna mengikuti aksen mata. Clip efek ke path notch yang sama dengan permukaannya, termasuk sudut membulat, tanpa mengubah ukuran panel atau membungkus konten dalam kartu baru. Hentikan frame clock setelah efek selesai/tersembunyi.
+
+### Sapaan pembukaan
+
+Saat cold launch, gunakan permukaan notch yang sama untuk mata tersenyum, judul **Welcome** dan satu kalimat pendek. Referensi Luma menahannya sekitar 1.8 detik; sapaan mendapat prioritas atas overlay status awal, dan interaksi pengguna dapat langsung membukanya. Settings/Launcher yang diminta langsung tetap mendapat prioritas. Status sistem pertama seperti brightness menjadi baseline senyap, bukan notifikasi perubahan.
+
 ### Notifikasi
 
 Notifikasi berkembang dari wadah yang sudah terlihat. Referensi Luma memakai dua mata vektor di kiri, judul 14 px bold, dan deskripsi sekitar 11 px. Avatar selalu mata yang menyesuaikan status, tanpa badge lingkaran. Preview gambar clipboard ditempatkan di kanan agar identitas mata tetap terbaca.
@@ -312,7 +322,7 @@ Untuk aplikasi baru:
 - Sediakan akses keyboard untuk tindakan penting dan nama aksesibel pada tombol ikon.
 - Jangan mengandalkan hover atau warna saja untuk menjelaskan fungsi.
 - Periksa kontras, skala DPI, teks panjang, dan ruang antarindikator.
-- Sediakan pilihan **Reduced motion**: hilangkan overshoot dan dekorasi bergerak, dengan transisi singkat atau perubahan langsung. Luma 1.15.2 belum memiliki pengaturan Reduced motion khusus; ini pedoman adaptasi.
+- Sediakan pilihan **Reduced motion**: hilangkan overshoot dan dekorasi bergerak, dengan transisi singkat atau perubahan langsung. Luma 1.16.0 belum memiliki pengaturan Reduced motion khusus; ini pedoman adaptasi.
 - Hentikan frame timer setelah animasi selesai atau indikator tidak terlihat.
 - Kerjakan I/O dan pencarian yang berat di luar jalur render/input.
 - Pakai cache dan daftar yang dibatasi; virtualisasikan daftar panjang.

@@ -62,7 +62,6 @@ extern "system" {
 }
 pub const WM_MEDIA: u32 = WM_APP + 1;
 const WM_TRAY: u32 = WM_APP + 2;
-pub const WM_DROP_LIST: u32 = WM_APP + 3;
 const WM_NETWORK: u32 = WM_APP + 4;
 pub const WM_CLIPBOARD_READY: u32 = WM_APP + 5;
 pub const WM_SYSTEM_MONITOR: u32 = WM_APP + 16;
@@ -257,6 +256,8 @@ pub struct App {
     pub queued: Option<(usize, i32)>,
     pub peek: Option<Peek>,
     pub shelf_scroll: usize,
+    pub shelf_drag_active: bool,
+    pub shelf_ripple: Option<dropfiles::Ripple>,
     pub todo_scroll: usize,
     pub water_editor: Option<water::Editor>,
     pub todo_editor: Option<todo::InlineEditor>,
@@ -367,6 +368,8 @@ impl App {
             queued: None,
             peek: None,
             shelf_scroll: 0,
+            shelf_drag_active: false,
+            shelf_ripple: None,
             todo_scroll: 0,
             water_editor: None,
             todo_editor: None,
@@ -549,11 +552,12 @@ impl App {
         ) {
             self.animate();
         }
-        if self.visualizer_visible() || self.notice_animated() {
+        if self.visualizer_visible() || self.notice_animated() || self.shelf_ripple_visible() {
             self.animate();
         }
         if let Some(mut renderer) = self.renderer.take() {
             ui::draw(self, &mut renderer);
+            dropfiles::draw_ripple(self, &mut renderer);
             renderer.present(self.hwnd, self.left);
             self.renderer = Some(renderer);
         }
@@ -905,7 +909,8 @@ impl App {
         if self.launcher.is_some() || self.settings.is_some() {
             return;
         }
-        if !self.dialog.is_null()
+        if self.shelf_drag_active
+            || !self.dialog.is_null()
             || self.capture.selecting
             || self.capture.busy
             || self.overview.editing()
@@ -1036,6 +1041,9 @@ impl App {
         self.draw();
     }
     pub unsafe fn step_page(&mut self, delta: i32) {
+        if self.shelf_drag_active {
+            return;
+        }
         let pages = self.active_pages();
         if pages.is_empty() {
             return;
@@ -1083,6 +1091,7 @@ impl App {
     ) {
         // Keep synthetic control runs independent of system volume/language/power overlays.
         if self.synthetic_input
+            || self.shelf_drag_active
             || self.settings.is_some()
             || self.launcher.is_some()
             || self.game_active
@@ -1092,7 +1101,8 @@ impl App {
         {
             return;
         }
-        if !self.dialog.is_null()
+        if self.shelf_drag_active
+            || !self.dialog.is_null()
             || self.capture.selecting
             || self.capture.busy
             || self.overview.editing()
@@ -1106,7 +1116,17 @@ impl App {
         let title = title.into();
         let subtitle = subtitle.into();
         let now = Instant::now();
-        let lifetime = if self.browser_active {
+        if title != "Welcome"
+            && self
+                .peek
+                .as_ref()
+                .is_some_and(|p| p.title == "Welcome" && now < p.until)
+        {
+            return;
+        }
+        let lifetime = if title == "Welcome" {
+            Duration::from_millis(1800)
+        } else if self.browser_active {
             SHORT_PREVIEW_DURATION
         } else {
             Duration::from_secs(if water { 12 } else { 5 })
@@ -1161,6 +1181,16 @@ impl App {
         });
         self.animate();
         self.draw();
+    }
+    pub unsafe fn welcome(&mut self) {
+        self.show_peek("Welcome", "A little light for your day.", MINT, false);
+        if self.peek.as_ref().is_some_and(|p| p.title == "Welcome") {
+            self.frame_clock.record(
+                Duration::ZERO,
+                (self.window_width, self.window_height),
+                "welcome",
+            );
+        }
     }
     pub unsafe fn dismiss_peek(&mut self) {
         if self.peek.is_none() || self.open_anim.is_some_and(|m| m.closing) {
@@ -2059,7 +2089,8 @@ impl App {
             self.frame_clock.stop();
             return;
         }
-        if !self.dialog.is_null()
+        if self.shelf_drag_active
+            || !self.dialog.is_null()
             || self.settings.as_ref().is_some_and(|s| !s.closing)
             || self.launcher.as_ref().is_some_and(|s| !s.closing)
             || self.overview.editing()
@@ -2093,6 +2124,10 @@ impl App {
         );
         active |= self.eyes.update(self.eyes_eligible(), Instant::now());
         active |= self.notice_animated();
+        if self.shelf_ripple.as_ref().is_some_and(|r| !r.active()) {
+            self.shelf_ripple = None;
+        }
+        active |= self.shelf_ripple_visible();
         active |= self
             .peek
             .as_ref()
@@ -2222,7 +2257,7 @@ impl App {
                 self.draw();
             }
             103 => {
-                MessageBoxW(self.hwnd,wide("Luma 1.15.2\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
+                MessageBoxW(self.hwnd,wide("Luma 1.16.0\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
             }
             104 => {
                 PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
@@ -2379,7 +2414,6 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
             | WM_MEDIA
             | WM_TRAY
             | WM_DROPFILES
-            | WM_DROP_LIST
             | WM_NETWORK
             | WM_SETTINGS
             | WM_CONTEXT_READY
@@ -2526,7 +2560,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                 a.frame_clock
                     .record(Duration::ZERO, (a.window_width, a.window_height), "leave");
                 a.hover = false;
-                a.closing = if a.capture.busy || a.capture.selecting || a.mixer.drag.is_some() {
+                a.closing = if a.shelf_drag_active || a.capture.busy || a.capture.selecting || a.mixer.drag.is_some() {
                     None
                 } else {
                     Some(Instant::now())
@@ -2825,12 +2859,10 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                     DragQueryFileW(drop, i, path.as_mut_ptr(), n + 1);
                     files.push(String::from_utf16_lossy(&path[..n as usize]));
                 }
+                let mut point = POINT { x: 0, y: 0 };
+                DragQueryPoint(drop, &mut point);
                 DragFinish(drop);
-                a.add_files(files);
-            }
-            WM_DROP_LIST => {
-                let files = dropfiles::take_pending();
-                a.add_files(files);
+                a.shelf_drop(files, (point.x as f32 / a.scale, point.y as f32 / a.scale));
             }
             WM_DEVICECHANGE => {
                 if a.devices.receive(w, l) {
@@ -2886,6 +2918,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                 {
                     let setting = &*(l as *const POWERBROADCAST_SETTING);
                     if setting.PowerSetting.data1 == BRIGHTNESS_GUID.data1
+                        && setting.PowerSetting.data2 == BRIGHTNESS_GUID.data2
+                        && setting.PowerSetting.data3 == BRIGHTNESS_GUID.data3
+                        && setting.PowerSetting.data4 == BRIGHTNESS_GUID.data4
                         && setting.DataLength >= 4
                     {
                         let level = std::ptr::addr_of!(setting.Data)
@@ -2894,7 +2929,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                         if level<=100 {
                             let avatar=notice_eyes::brightness(a.last_brightness,level as u8);
                             a.last_brightness=Some(level as u8);
-                            a.show_peek_with_avatar("Brightness",format!("{level}%"),WHITE,false,avatar);
+                            if let Some(avatar) = avatar {
+                                a.show_peek_with_avatar("Brightness",format!("{level}%"),WHITE,false,avatar);
+                            }
                         }
                     }
                 }
@@ -3034,6 +3071,10 @@ unsafe fn run() -> Result<(), String> {
         std::fs::write(root.join("activity-test-results.txt"), results.join("\n"))
             .map_err(|e| e.to_string())?;
         return Ok(());
+    }
+    let shelf_drag_test = args.iter().any(|s| s == "--shelf-drag-test");
+    if shelf_drag_test && std::env::var_os("LUMA_DATA").is_none() {
+        return Err("Shelf drag test requires an isolated LUMA_DATA directory".into());
     }
     let preview = args
         .iter()
@@ -3192,6 +3233,24 @@ unsafe fn run() -> Result<(), String> {
     let mut network_notification = null_mut();
     NotifyIpInterfaceChange(0, Some(network_changed), hwnd, 0, &mut network_notification);
     ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    if shelf_drag_test {
+        let results = dropfiles::integration_check(
+            _drop_target
+                .as_ref()
+                .ok_or("Drop target registration failed")?,
+            hwnd,
+        )?;
+        let root = Store::new().root;
+        std::fs::write(root.join("shelf-drag-test-results.txt"), results.join("\n"))
+            .map_err(|e| e.to_string())?;
+        PostMessageW(hwnd, WM_CLOSE, 0, 0);
+    } else if !launcher_requested && !settings_requested {
+        APP.with(|c| {
+            if let Some(a) = c.borrow_mut().as_mut().filter(|a| !a.synthetic_input) {
+                a.welcome();
+            }
+        });
+    }
     SetTimer(hwnd, 1, 1000, None);
     if launcher_requested {
         PostMessageW(hwnd, WM_LAUNCHER, 0, 0);

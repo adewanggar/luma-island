@@ -281,44 +281,70 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
         a.clipboard.new_preview = Some(copied.clone());
         a.poll_clipboard();
         let deadline = a.peek.as_ref().unwrap().until;
-        assert!(deadline.saturating_duration_since(Instant::now()) <= CLIPBOARD_PREVIEW_DURATION);
-        a.clipboard_preview_timeout();
+        assert!(deadline.saturating_duration_since(Instant::now()) <= SHORT_PREVIEW_DURATION);
+        a.preview_timeout();
         assert!(!a.open_anim.unwrap().closing); // Early/queued timer cannot dismiss a newer copy.
         a.peek.as_mut().unwrap().until = Instant::now() - Duration::from_millis(1);
-        a.clipboard_preview_timeout();
+        a.preview_timeout();
         assert!(a.open_anim.unwrap().closing);
         a.open_anim.as_mut().unwrap().start = Instant::now() - Duration::from_millis(400);
         a.animation_tick();
         assert!(a.peek.is_none());
         a.show_peek("Network", "Connected", MINT, false);
-        a.clipboard_preview_timeout();
+        a.preview_timeout();
         assert_eq!(a.peek.as_ref().unwrap().title, "Network");
         assert!(!a.open_anim.unwrap().closing);
         a.peek = None;
         a.open_anim = None;
-        results.push("PASS copy previews use a 1.2-second deadline independent of the idle tick; early timers preserve newer copies and never dismiss unrelated notices".into());
+        results.push("PASS copy previews use a 0.7-second deadline independent of the idle tick; early timers respect the current notice deadline".into());
         a.browser_active = true;
-        a.clipboard.new_preview = Some(copied.clone());
-        a.poll_clipboard();
-        a.draw();
-        assert!(a.peek.is_none() && !a.expanded && a.window_width == 112. && a.window_height == 5.);
-        assert!(a.clipboard.new_preview.is_none());
-        a.renderer
-            .as_ref()
-            .unwrap()
-            .save_png(&root.join("screenshots/browser-copy-unobstructed.png"))?;
-        a.browser_active = false;
-        a.clipboard.new_preview = Some(copied);
-        a.poll_clipboard();
-        assert_eq!(a.peek.as_ref().unwrap().kind, PeekKind::Clipboard);
-        a.browser_active = true;
-        a.dismiss_browser_clipboard();
-        assert!(a.open_anim.unwrap().closing && a.open_anim.unwrap().to == (112., 5.));
-        a.open_anim.as_mut().unwrap().start = Instant::now() - Duration::from_millis(400);
+        for kind in ["text", "link", "image"] {
+            let mut entry = copied.clone();
+            entry.kind = kind.into();
+            a.clipboard.new_preview = Some(entry);
+            a.poll_clipboard();
+            assert_eq!(a.peek.as_ref().unwrap().kind, PeekKind::Clipboard);
+            assert!(
+                a.peek
+                    .as_ref()
+                    .unwrap()
+                    .until
+                    .saturating_duration_since(Instant::now())
+                    <= SHORT_PREVIEW_DURATION
+            );
+            a.open_anim = None;
+            a.draw();
+            assert_eq!((a.window_width, a.window_height), (360., 60.));
+            assert!(a.hits.iter().any(|h| h.action == Action::ContextOpen));
+            a.peek.as_mut().unwrap().until = Instant::now() - Duration::from_millis(1);
+            a.preview_timeout();
+            let motion = a.open_anim.unwrap();
+            assert!(
+                motion.closing
+                    && motion.duration == Duration::from_millis(180)
+                    && motion.to == (112., 5.)
+            );
+            a.open_anim.as_mut().unwrap().start = Instant::now() - Duration::from_millis(200);
+            a.animation_tick();
+            assert!(a.peek.is_none());
+        }
+        a.show_peek("Volume", "60%", MINT, false);
+        assert!(
+            a.peek
+                .as_ref()
+                .unwrap()
+                .until
+                .saturating_duration_since(Instant::now())
+                <= SHORT_PREVIEW_DURATION
+        );
+        a.peek.as_mut().unwrap().until = Instant::now() - Duration::from_millis(1);
+        a.preview_timeout();
+        assert_eq!(a.open_anim.unwrap().duration, Duration::from_millis(180));
+        a.open_anim.as_mut().unwrap().start = Instant::now() - Duration::from_millis(200);
         a.animation_tick();
-        assert!(a.peek.is_none());
+        assert!(a.peek.is_none() && (a.window_width, a.window_height) == (112., 5.));
         a.browser_active = false;
-        results.push("PASS copying in a browser keeps the thin line clear of tabs; entering a browser dismisses an existing copy preview to the line".into());
+        results.push("PASS browser text/link/image copies and transient notices remain visible briefly, then return to the line with a 180 ms close".into());
         a.expanded = false;
         a.open_anim = None;
         a.context.microphone = Some(context::Microphone {

@@ -76,8 +76,8 @@ pub const PAGE_COUNT: usize = 11;
 pub const WM_MIXER_READY: u32 = WM_APP + 18;
 pub const WM_WIDGETS_READY: u32 = WM_APP + 19;
 const WM_TEST_STATE: u32 = WM_APP + 20;
-const CLIPBOARD_PREVIEW_TIMER: usize = 7;
-const CLIPBOARD_PREVIEW_DURATION: Duration = Duration::from_millis(1200);
+const PREVIEW_TIMEOUT_TIMER: usize = 7;
+const SHORT_PREVIEW_DURATION: Duration = Duration::from_millis(700);
 pub const WM_SETTINGS: u32 = WM_APP + 9;
 pub const WM_CONTEXT_READY: u32 = WM_APP + 10;
 pub const WM_LAUNCHER: u32 = WM_APP + 11;
@@ -510,7 +510,6 @@ impl App {
         self.last_foreground_pid = pid;
         let previous = self.compact();
         self.browser_active = foreground::browser_pid(pid);
-        self.dismiss_browser_clipboard();
         let path = foreground::process_image(pid).unwrap_or_default();
         let mut class = [0u16; 128];
         let n = GetClassNameW(hwnd, class.as_mut_ptr(), 128);
@@ -1107,6 +1106,17 @@ impl App {
         let title = title.into();
         let subtitle = subtitle.into();
         let now = Instant::now();
+        let lifetime = if self.browser_active {
+            SHORT_PREVIEW_DURATION
+        } else {
+            Duration::from_secs(if water { 12 } else { 5 })
+        };
+        SetTimer(
+            self.hwnd,
+            PREVIEW_TIMEOUT_TIMER,
+            lifetime.as_millis() as u32,
+            None,
+        );
         if let Some(p) = self
             .peek
             .as_mut()
@@ -1118,7 +1128,7 @@ impl App {
                 p.water = water;
                 p.avatar = avatar;
                 p.started = now;
-                p.until = now + Duration::from_secs(if water { 12 } else { 5 });
+                p.until = now + lifetime;
                 self.draw();
                 return;
             }
@@ -1136,7 +1146,7 @@ impl App {
             subtitle,
             color,
             water,
-            until: Instant::now() + Duration::from_secs(if water { 12 } else { 5 }),
+            until: now + lifetime,
         });
         self.expanded = false;
         self.transition = None;
@@ -1160,9 +1170,12 @@ impl App {
             .open_anim
             .map(|m| m.size())
             .unwrap_or((self.window_width, self.window_height));
+        let short = self.peek.as_ref().is_some_and(|p| {
+            p.kind == PeekKind::Clipboard || (self.browser_active && p.kind == PeekKind::Normal)
+        });
         self.open_anim = Some(motion::ShapeMotion {
             start: Instant::now(),
-            duration: Duration::from_millis(300),
+            duration: Duration::from_millis(if short { 180 } else { 300 }),
             from,
             to: self.closed_size(),
             closing: true,
@@ -1572,25 +1585,19 @@ impl App {
         self.save();
         self.draw();
     }
-    pub unsafe fn dismiss_browser_clipboard(&mut self) {
-        if self.browser_active
-            && self
-                .peek
-                .as_ref()
-                .is_some_and(|p| p.kind == PeekKind::Clipboard)
+    pub unsafe fn preview_timeout(&mut self) {
+        KillTimer(self.hwnd, PREVIEW_TIMEOUT_TIMER);
+        if let Some(p) = self
+            .peek
+            .as_ref()
+            .filter(|p| matches!(p.kind, PeekKind::Normal | PeekKind::Clipboard))
         {
-            self.dismiss_peek();
-        }
-    }
-    pub unsafe fn clipboard_preview_timeout(&mut self) {
-        KillTimer(self.hwnd, CLIPBOARD_PREVIEW_TIMER);
-        if let Some(p) = self.peek.as_ref().filter(|p| p.kind == PeekKind::Clipboard) {
             let now = Instant::now();
             if now < p.until {
                 // A newer copy owns the deadline; ignore an already queued old timer message.
                 SetTimer(
                     self.hwnd,
-                    CLIPBOARD_PREVIEW_TIMER,
+                    PREVIEW_TIMEOUT_TIMER,
                     (p.until - now).as_millis().clamp(1, u32::MAX as u128) as u32,
                     None,
                 );
@@ -1603,7 +1610,6 @@ impl App {
         let changed = self.clipboard.poll();
         if let Some(entry) = self.clipboard.new_preview.take() {
             if self.state.context_feature(0)
-                && !self.browser_active
                 && self.launcher.is_none()
                 && !self.expanded
                 && self.dialog.is_null()
@@ -1637,11 +1643,11 @@ impl App {
                 }
                 if let Some(p) = self.peek.as_mut().filter(|p| p.title == title) {
                     p.kind = PeekKind::Clipboard;
-                    p.until = Instant::now() + CLIPBOARD_PREVIEW_DURATION;
+                    p.until = Instant::now() + SHORT_PREVIEW_DURATION;
                     SetTimer(
                         self.hwnd,
-                        CLIPBOARD_PREVIEW_TIMER,
-                        CLIPBOARD_PREVIEW_DURATION.as_millis() as u32,
+                        PREVIEW_TIMEOUT_TIMER,
+                        SHORT_PREVIEW_DURATION.as_millis() as u32,
                         None,
                     );
                 }
@@ -2216,7 +2222,7 @@ impl App {
                 self.draw();
             }
             103 => {
-                MessageBoxW(self.hwnd,wide("Luma 1.15.1\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
+                MessageBoxW(self.hwnd,wide("Luma 1.15.2\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
             }
             104 => {
                 PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
@@ -2427,8 +2433,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
         match msg {
             WM_INPUT => a.raw_keyboard(l),
             WM_TIMER => {
-                if w == CLIPBOARD_PREVIEW_TIMER {
-                    a.clipboard_preview_timeout();
+                if w == PREVIEW_TIMEOUT_TIMER {
+                    a.preview_timeout();
                 } else if w == 6 {
                     overview::search(a);
                 } else if w == 5 {
@@ -2483,6 +2489,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                         a.reconcile_context();
                     }
                     if a.launcher.is_none()
+                        // Passing across browser tabs should not turn a brief toast into an open page.
+                        && !(a.browser_active && a.peek.is_some())
                         && !a.peek.as_ref().is_some_and(|p| p.kind != PeekKind::Normal)
                     {
                         a.open();

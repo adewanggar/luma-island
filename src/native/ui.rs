@@ -5,7 +5,7 @@ pub const MUSIC_SEEK_X: f32 = 110.0;
 pub const MUSIC_SEEK_WIDTH: f32 = 266.0;
 pub const SHELF_VISIBLE: usize = 4;
 pub fn page_size(page: usize) -> (f32, f32) {
-    if page == 10 {
+    if page >= PAGE_COUNT || page == 10 {
         (widgets::WIDTH, widgets::HEIGHT)
     } else if page == 8 {
         (overview::WIDTH, overview::HEIGHT)
@@ -910,7 +910,7 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
         return;
     }
     header(a, r);
-    let pages = a.state.active_pages();
+    let pages = a.active_pages();
     if pages.is_empty() {
         r.centered_text(
             "Make room for what you use",
@@ -1023,9 +1023,14 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
             1.5 * zoom,
         );
     }
+    let selected = pages.iter().position(|p| *p == a.page).unwrap_or(0);
+    let first = selected
+        .saturating_sub(6)
+        .min(pages.len().saturating_sub(13));
+    let pages = &pages[first..(first + 13).min(pages.len())];
     let total = 15.0 + pages.len().saturating_sub(1) as f32 * 8.5;
     let mut x = (w - total) / 2.0;
-    for i in pages {
+    for &i in pages {
         let width = if a.page == i { 15.0 } else { 4.0 };
         r.round_rect(
             x,
@@ -1186,22 +1191,10 @@ unsafe fn header(a: &App, r: &mut Renderer) {
     );
     r.text("Luma", 18.0, 7.0, 70.0, 13.0, true, WHITE);
     r.centered_text(
-        if !a.state.pages.iter().any(|on| *on) {
+        if a.active_pages().is_empty() {
             "Home"
         } else {
-            [
-                "Music",
-                "Focus",
-                "Water",
-                "Files",
-                "Tasks",
-                "Clipboard",
-                "Capture",
-                "System",
-                "Daily",
-                "Mixer",
-                "Widgets",
-            ][a.page]
+            a.page_name(a.page)
         },
         110.0,
         11.0,
@@ -1374,7 +1367,7 @@ unsafe fn page(a: &mut App, r: &mut Renderer, p: usize, offset: f32, interactive
         8 => overview::draw(a, r),
         9 => mixer::draw(a, r),
         10 => widgets::draw(a, r),
-        _ => {}
+        _ => widgets::draw_page(a, r, p),
     }
     if !interactive {
         a.hits.truncate(hits);

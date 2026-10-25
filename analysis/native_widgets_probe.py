@@ -13,7 +13,7 @@ manifest = {'schema':1,'id':'fixture.links','name':'Community fixture','version'
             'kind':'links','links':[{'label':'Example','url':'https://example.com'}]}
 package = root/'fixture.luma-widget.json'
 package.write_text(json.dumps(manifest), encoding='utf-8')
-env = {**os.environ,'LUMA_DATA':str(root),'LUMA_SYNTHETIC_INPUT':'1','LUMA_TRACE_FRAMES':'1','LUMA_TRACE_WIDGETS':'1'}
+env = {**os.environ,'LUMA_DATA':str(root),'LUMA_SYNTHETIC_INPUT':'1','LUMA_TRACE_FRAMES':'1','LUMA_TRACE_WIDGETS':'1','LUMA_TRACE_ACTIONS':'1'}
 u = c.windll.user32
 u.GetWindowThreadProcessId.argtypes=[w.HWND,c.POINTER(w.DWORD)]
 u.GetWindowTextW.argtypes=[w.HWND,w.LPWSTR,c.c_int]
@@ -46,9 +46,15 @@ def wait(test, seconds=10):
     raise TimeoutError('Widget action did not settle')
 
 def send(msg,wp=0,lp=0):u.SendMessageW(h,msg,wp,lp)
+def ui():
+    path=root/'ui-state.json'
+    path.unlink(missing_ok=True)
+    send(0x8014)
+    return json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
 def point(x,y):return round(x*scale)|(round(y*scale)<<16)
 def click(x,y):
     send(0x200,0x40000000,point(x,y))
+    wait(lambda:ui().get('expanded') and not ui().get('animating'))
     send(0x201,0x40000001,point(x,y));send(0x202,0x40000000,point(x,y));time.sleep(.15)
 def library():return json.loads((root/'widgets.json').read_text(encoding='utf-8'))
 def type_text(text):
@@ -56,6 +62,7 @@ def type_text(text):
 def hover():send(0x200,0x40000000,point(320,15));time.sleep(.55)
 def picker():
     # Use PostMessage: the modal native dialog owns a nested message loop.
+    wait(lambda:ui().get('expanded') and not ui().get('animating'))
     u.PostMessageW(h,0x201,0x40000001,point(132,228))
     u.PostMessageW(h,0x202,0x40000000,point(132,228))
     wait(lambda:windows('Import a Luma widget'))
@@ -76,19 +83,23 @@ def choose_file(dialog):
     u.SendMessageW(edits[0],0x0c,0,c.cast(value,c.c_void_p).value)
     u.PostMessageW(dialog,0x111,1,0)
     wait(lambda:not windows('Import a Luma widget'))
-    time.sleep(.35)
+    wait(lambda:ui().get('review'))
 
 try:
     wait(lambda:windows('Luma'));h=windows('Luma')[0]
     rect=w.RECT();u.GetWindowRect(h,c.byref(rect));scale=(rect.right-rect.left)/640
-    time.sleep(.6);type_text('>marketplace');time.sleep(.3);send(0x100,0x0d);time.sleep(.6)
+    wait(lambda:ui().get('launcher') is not None and not ui().get('animating'))
+    type_text('>marketplace')
+    wait(lambda:(ui().get('launcher') or {}).get('query')=='>marketplace' and (ui().get('launcher') or {}).get('target')=='marketplace')
+    send(0x100,0x0d)
+    wait(lambda:ui().get('page')==10 and not ui().get('animating'))
     # Marketplace page origin is x=40 in the 640 logical host.
-    click(516,89);send(0x100,0x1b);assert not (root/'widgets.json').exists()
-    click(516,89);send(0x100,0x0d)
+    click(516,89);wait(lambda:ui().get('review'));send(0x100,0x1b);assert not (root/'widgets.json').exists()
+    click(516,89);wait(lambda:ui().get('review'));send(0x100,0x0d)
     wait(lambda:(root/'widgets.json').exists())
     assert library()['installed'][0]['manifest']['id']=='luma.github'
     results.append('PASS >marketplace opens inline; Review cancel leaves no installation and Enter installs after review')
-    click(200,49)
+    time.sleep(.55);click(138,49);time.sleep(.55) # Manage widgets from its dedicated page.
     native_picker=picker();send(0x2a3,0x40000000);u.PostMessageW(native_picker,0x10,0,0)
     wait(lambda:not windows('Import a Luma widget'));time.sleep(.65);hover()
     results.append('PASS cancelling the real widget picker recovers hover and automatic notch closure')
@@ -98,7 +109,7 @@ try:
     wait(lambda:len(library()['installed'])==2)
     assert library()['installed'][1]['manifest']['id']=='fixture.links'
     results.append('PASS real file picker imports a community JSON package into inline review; installation requires Enter')
-    click(110,49);click(405,124) # Move the second installed widget up.
+    time.sleep(.55);click(138,49);time.sleep(.55);click(405,124) # Move the second installed widget up.
     wait(lambda:library()['installed'][0]['manifest']['id']=='fixture.links')
     click(365,80) # Disable the first widget.
     assert not library()['installed'][0]['enabled']
@@ -122,6 +133,37 @@ try:
     wait(lambda:len(library()['installed'])==1)
     assert library()['installed'][0]['manifest']['id']=='luma.github'
     results.append('PASS installed order and disabled state survive process restart; native Remove persists')
+    # Create a new layout entirely inside the notch.
+    click(260,228)
+    click(454,64);type_text('Native Board')
+    click(295,225) # Add a divider; palette on the left.
+    click(425,222) # Move selected divider before the last button.
+    click(255,79) # Full-size layout preview.
+    click(488,249) # Save from preview.
+    wait(lambda:len(library()['installed'])==2)
+    board=library()['installed'][1]['manifest']
+    assert board['schema']==2 and board['kind']=='custom' and board['name']=='Native Board'
+    assert len(board['layout']['elements'])==6
+    def page_id(value):
+        h=2166136261
+        for b in value.encode():h=((h^b)*16777619)&0xffffffff
+        return (h&0x3fffffff)|0x40000000
+    board_page=page_id(board['id'])
+    time.sleep(.6);click(371,267)
+    assert f'Action Dot({board_page}); page={board_page}' in (root/'error.log').read_text(encoding='utf-8')
+    results.append('PASS native layout builder adds/reorders components, previews and saves a real carousel page with its own dot')
+    click(403,49);click(454,64);type_text('Renamed Board');click(500,253)
+    wait(lambda:library()['installed'][1]['manifest']['name']=='Renamed Board')
+    assert library()['installed'][1]['manifest']['version']=='1.0.1' and page_id(library()['installed'][1]['manifest']['id'])==board_page
+    time.sleep(.6);click(371,267)
+    results.append('PASS editing a widget page preserves its identity and increments the exported package version')
+    u.PostMessageW(h,0x10,0,0);assert p.wait(timeout=8)==0
+    p=subprocess.Popen([str(app)],env=env);wait(lambda:windows('Luma'));h=windows('Luma')[0];hover()
+    for _ in range(12):send(0x100,0x27);time.sleep(.43)
+    click(371,267)
+    assert (root/'error.log').read_text(encoding='utf-8').count(f'Action Dot({board_page}); page={board_page}')>=3
+    assert library()['installed'][1]['manifest']['layout']['elements'][4]['type']=='divider'
+    results.append('PASS custom layout and its dedicated navigation page survive process restart')
 finally:
     if p.poll() is None:
         for dialog in windows('Import a Luma widget'):u.PostMessageW(dialog,0x10,0,0)

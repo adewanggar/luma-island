@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "id": "community.tautan-harian",
+  "name": "Tautan Harian",
+  "version": "1.0.0",
+  "author": "Nama Kamu",
+  "description": "Akses cepat ke GitHub, Spotify, dan YouTube dari notch.",
+  "kind": "links",
+  "links": [
+    { "label": "GitHub", "url": "https://github.com" },
+    { "label": "Spotify", "url": "https://open.spotify.com" },
+    { "label": "YouTube", "url": "https://www.youtube.com" }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "schema": 2,
+  "id": "community.daily-space",
+  "name": "Ruang Harian",
+  "version": "1.0.0",
+  "author": "Nama Kamu",
+  "description": "Halaman notch dengan jam, tugas, dan tombol buatan sendiri.",
+  "kind": "custom",
+  "layout": {
+    "columns": 2,
+    "gap": 8,
+    "elements": [
+      { "type": "text", "text": "Selamat berkarya!", "title": true, "span": 2 },
+      { "type": "metric", "text": "Sekarang", "binding": "clock.time" },
+      { "type": "metric", "text": "Tugas tersisa", "binding": "tasks.pending" },
+      { "type": "button", "text": "Buka Tasks", "action": { "type": "page", "page": "tasks" } },
+      { "type": "button", "text": "Putar / jeda musik", "action": { "type": "media_toggle" } },
+      { "type": "divider", "span": 2 }
+    ]
+  }
+}

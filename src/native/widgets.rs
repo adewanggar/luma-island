@@ -17,6 +17,14 @@ pub const HEIGHT: f32 = 276.;
 const MAX_PACKAGE: usize = 65_536;
 const MAX_INSTALLED: usize = 24;
 const ROWS: usize = 3;
+/// Stable across reorder/restart/update; collisions are explicitly rejected at import/load.
+pub fn page_id(id: &str) -> usize {
+    let mut hash = 2166136261u32;
+    for b in id.bytes() {
+        hash = (hash ^ b as u32).wrapping_mul(16777619);
+    }
+    ((hash & 0x3fff_ffff) | 0x4000_0000) as usize
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -26,6 +34,7 @@ pub enum Kind {
     Music,
     Productivity,
     Links,
+    Custom,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -47,6 +56,8 @@ pub struct Manifest {
     pub target: String,
     #[serde(default)]
     pub links: Vec<Link>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<widget_layout::Layout>,
 }
 fn text(value: &str, max: usize) -> bool {
     !value.trim().is_empty() && value.chars().count() <= max && !value.chars().any(char::is_control)
@@ -114,8 +125,13 @@ fn repo(value: &str) -> bool {
 }
 impl Manifest {
     pub fn validate(&self) -> Result<(), String> {
-        if self.schema != 1 {
+        if ![1, 2].contains(&self.schema) {
             return Err("This widget needs a different Luma widget API version.".into());
+        }
+        if (self.schema == 1 && (self.layout.is_some() || self.kind == Kind::Custom))
+            || (self.schema == 2 && self.layout.is_none())
+        {
+            return Err("Custom layouts require schema 2 and a layout object.".into());
         }
         if self.id.is_empty()
             || self.id.len() > 64
@@ -148,7 +164,9 @@ impl Manifest {
             Kind::Website => {
                 https(&self.target)?;
             }
-            Kind::Music | Kind::Productivity | Kind::Links if !self.target.is_empty() => {
+            Kind::Music | Kind::Productivity | Kind::Links | Kind::Custom
+                if !self.target.is_empty() =>
+            {
                 return Err("This widget type does not accept a network target.".into())
             }
             _ => {}
@@ -164,6 +182,9 @@ impl Manifest {
                 return Err("Link labels must be 1–36 characters.".into());
             }
             https(&link.url)?;
+        }
+        if let Some(layout) = &self.layout {
+            layout.validate(&self.kind)?;
         }
         Ok(())
     }
@@ -182,6 +203,10 @@ impl Manifest {
                 "{} HTTPS links · opened only when clicked",
                 self.links.len()
             ),
+            Kind::Custom => format!(
+                "Custom page · {} native elements · local data and clicked links",
+                self.layout.as_ref().map(|l| l.elements.len()).unwrap_or(0)
+            ),
         }
     }
     fn key(&self) -> String {
@@ -196,7 +221,7 @@ pub fn parse(bytes: &[u8]) -> Result<Manifest, String> {
         return Err("Widget packages must be smaller than 64 KiB.".into());
     }
     let manifest: Manifest = serde_json::from_slice(bytes).map_err(|_| {
-        "Invalid widget JSON or unsupported fields. Use widget API schema 1.".to_string()
+        "Invalid widget JSON or unsupported fields. Use widget API schema 1 or 2.".to_string()
     })?;
     manifest.validate()?;
     Ok(manifest)
@@ -222,6 +247,18 @@ pub struct Library {
     pub selected: Option<String>,
 }
 impl Library {
+    pub fn page_ids(&self) -> Vec<usize> {
+        self.installed
+            .iter()
+            .filter(|w| w.enabled)
+            .map(|w| page_id(&w.manifest.id))
+            .collect()
+    }
+    pub fn page(&self, id: usize) -> Option<&Installed> {
+        self.installed
+            .iter()
+            .find(|w| page_id(&w.manifest.id) == id)
+    }
     pub fn load(root: &Path) -> (Self, String) {
         let path = root.join("widgets.json");
         if !path.exists() {
@@ -240,11 +277,13 @@ impl Library {
             let library: Self = serde_json::from_slice(&data)
                 .map_err(|_| "Could not read widgets.json; original file kept.".to_string())?;
             let mut ids = std::collections::BTreeSet::new();
+            let mut pages = std::collections::BTreeSet::new();
             if library.installed.len() > MAX_INSTALLED
-                || library
-                    .installed
-                    .iter()
-                    .any(|w| w.manifest.validate().is_err() || !ids.insert(&w.manifest.id))
+                || library.installed.iter().any(|w| {
+                    w.manifest.validate().is_err()
+                        || !ids.insert(&w.manifest.id)
+                        || !pages.insert(page_id(&w.manifest.id))
+                })
             {
                 return Err("Invalid widget library; original file kept.".into());
             }
@@ -278,6 +317,13 @@ impl Library {
     }
     pub fn install(&mut self, manifest: Manifest, configure: bool) -> Result<(), String> {
         manifest.validate()?;
+        if self.installed.iter().any(|w| {
+            w.manifest.id != manifest.id && page_id(&w.manifest.id) == page_id(&manifest.id)
+        }) {
+            return Err(
+                "This widget ID conflicts with another page. Choose a different widget ID.".into(),
+            );
+        }
         if let Some(existing) = self
             .installed
             .iter_mut()
@@ -349,6 +395,7 @@ pub fn catalog() -> Vec<Manifest> {
         kind,
         target: target.into(),
         links: vec![],
+        layout: None,
     })
     .collect()
 }
@@ -381,6 +428,7 @@ pub struct Widgets {
     pub scroll: usize,
     pub status: String,
     pub review: Option<Review>,
+    pub builder: Option<widget_builder::Session>,
     worker: Option<Worker>,
     active: Option<(String, u64)>,
     readings: BTreeMap<String, Cached>,
@@ -388,29 +436,21 @@ pub struct Widgets {
 impl Widgets {
     pub fn new(root: &Path) -> Self {
         let (library, status) = Library::load(root);
-        let view = if library.selected.as_ref().is_some_and(|id| {
-            library
-                .installed
-                .iter()
-                .any(|w| w.enabled && &w.manifest.id == id)
-        }) {
-            View::Detail
-        } else {
-            View::Installed
-        };
+        let view = View::Installed;
         Self {
             library,
             view,
             scroll: 0,
             status,
             review: None,
+            builder: None,
             worker: None,
             active: None,
             readings: BTreeMap::new(),
         }
     }
     pub fn editing(&self) -> bool {
-        self.review.is_some()
+        self.review.is_some() || self.builder.is_some()
     }
     fn selected(&self) -> Option<&Manifest> {
         self.library
@@ -418,6 +458,41 @@ impl Widgets {
             .iter()
             .find(|w| w.enabled && Some(&w.manifest.id) == self.library.selected.as_ref())
             .map(|w| &w.manifest)
+    }
+    pub fn displayed(&self, page: usize) -> Option<&Manifest> {
+        if page == 10 {
+            self.selected()
+        } else {
+            self.library
+                .page(page)
+                .filter(|w| w.enabled)
+                .map(|w| &w.manifest)
+        }
+    }
+    pub fn network_text(&self, manifest: &Manifest, detail: bool) -> String {
+        self.readings
+            .get(&manifest.key())
+            .map(|c| {
+                if detail {
+                    c.reading.detail.clone()
+                } else {
+                    c.reading.title.clone()
+                }
+            })
+            .unwrap_or_else(|| {
+                if self
+                    .active
+                    .as_ref()
+                    .is_some_and(|(id, _)| id == &manifest.key())
+                {
+                    "Checking…".into()
+                } else {
+                    "Not checked yet".into()
+                }
+            })
+    }
+    pub fn cancel_network(&mut self) {
+        self.cancel_request();
     }
     fn commit(&mut self, library: Library, root: &Path) -> bool {
         match library.save(root) {
@@ -514,20 +589,20 @@ pub unsafe fn services(a: &mut App) {
         return;
     }
     let visible = a.expanded
-        && a.page == 10
+        && (a.page == 10 || a.widgets.library.page(a.page).is_some())
         && a.settings.is_none()
         && a.launcher.is_none()
         && !a.fullscreen
         && a.open_anim.is_none_or(|m| !m.closing)
-        && a.widgets.view == View::Detail
-        && a.widgets.review.is_none();
+        && (a.page != 10 || a.widgets.view == View::Detail)
+        && !a.widgets.editing();
     if !visible {
         a.widgets.cancel_request();
         return;
     }
     let Some(manifest) = a
         .widgets
-        .selected()
+        .displayed(a.page)
         .cloned()
         .filter(|m| matches!(m.kind, Kind::Github | Kind::Website))
     else {
@@ -566,7 +641,8 @@ pub unsafe fn services(a: &mut App) {
     }
 }
 pub unsafe fn poll(a: &mut App) {
-    if a.widgets.poll() && a.expanded && a.page == 10 {
+    if a.widgets.poll() && a.expanded && (a.page == 10 || a.widgets.library.page(a.page).is_some())
+    {
         a.draw();
     }
 }
@@ -816,8 +892,20 @@ pub enum Control {
     Link(usize),
     Native(usize),
     Next(i32),
+    Manage,
+    EditLayout,
+    Element(usize),
 }
 pub unsafe fn review(a: &mut App, manifest: Manifest, configure: bool) {
+    if a.page != 10 {
+        a.transition = None;
+        a.queued = None;
+        a.navigate(10, 1);
+        a.page = 10;
+        a.transition = None;
+        a.open_anim = None;
+        a.widgets.view = View::Installed;
+    }
     let target = todo::TextField::new(&manifest.target);
     a.widgets.review = Some(Review {
         manifest,
@@ -838,7 +926,7 @@ pub unsafe fn act(a: &mut App, control: Control) {
             a.widgets.editing()
         ));
     }
-    if !a.state.pages[10] || a.page != 10 {
+    if !a.state.pages[10] || (a.page != 10 && a.widgets.library.page(a.page).is_none()) {
         return;
     }
     if a.widgets.review.is_some()
@@ -847,6 +935,12 @@ pub unsafe fn act(a: &mut App, control: Control) {
         return;
     }
     match control {
+        Control::Manage => {
+            a.widgets.view = View::Installed;
+            a.navigate(10, -1);
+        }
+        Control::EditLayout => widget_builder::open(a, true),
+        Control::Element(index) => widget_layout::execute(a, index),
         Control::Tab(gallery) => {
             a.widgets.view = if gallery {
                 View::Gallery
@@ -856,6 +950,14 @@ pub unsafe fn act(a: &mut App, control: Control) {
             a.widgets.scroll = 0;
             a.widgets.status.clear();
             a.widgets.cancel_request();
+            if a.page != 10 {
+                a.transition = None;
+                a.queued = None;
+                a.navigate(10, -1);
+                a.page = 10;
+                a.transition = None;
+                a.open_anim = None;
+            }
         }
         Control::Catalog(index) => {
             if let Some(m) = catalog().get(index) {
@@ -867,8 +969,10 @@ pub unsafe fn act(a: &mut App, control: Control) {
                 let mut library = a.widgets.library.clone();
                 library.selected = Some(w.manifest.id.clone());
                 if a.widgets.commit(library, &a.store.root) {
-                    a.widgets.view = View::Detail;
+                    a.widgets.view = View::Installed;
                     a.widgets.scroll = 0;
+                    let target = page_id(&a.widgets.library.installed[index].manifest.id);
+                    a.navigate(target, 1);
                 }
             }
         }
@@ -899,34 +1003,14 @@ pub unsafe fn act(a: &mut App, control: Control) {
             }
         }
         Control::Configure => {
-            if let Some(m) = a.widgets.selected().cloned() {
+            if let Some(m) = a.widgets.displayed(a.page).cloned() {
                 review(a, m, true);
             }
         }
         Control::Import => dialogs::choose_widget(a),
-        Control::Create => {
-            let folder = a.store.root.join("widget-dev");
-            let result = (|| -> Result<(), String> {
-                std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-                let path = folder.join("my-links.luma-widget.json");
-                if !path.exists() {
-                    std::fs::write(
-                        path,
-                        include_str!("../../widget-examples/my-links.luma-widget.json"),
-                    )
-                    .map_err(|e| e.to_string())?;
-                }
-                std::fs::write(folder.join("WIDGETS.md"), include_str!("../../WIDGETS.md"))
-                    .map_err(|e| e.to_string())?;
-                Ok(())
-            })();
-            match result {
-                Ok(()) => App::open_path(&folder),
-                Err(e) => a.widgets.status = e,
-            }
-        }
+        Control::Create => widget_builder::open(a, false),
         Control::Share => {
-            if let Some(m) = a.widgets.selected().cloned() {
+            if let Some(m) = a.widgets.displayed(a.page).cloned() {
                 let folder = a.store.root.join("widget-exports");
                 let result = std::fs::create_dir_all(&folder).and_then(|_| {
                     std::fs::write(
@@ -955,7 +1039,7 @@ pub unsafe fn act(a: &mut App, control: Control) {
             a.animate();
         }
         Control::Refresh => {
-            if let Some(m) = a.widgets.selected() {
+            if let Some(m) = a.widgets.displayed(a.page) {
                 let key = m.key();
                 if a.widgets.readings.get(&key).is_none_or(|c| {
                     c.checked.elapsed() >= Duration::from_secs(c.reading.retry_seconds.max(15))
@@ -969,7 +1053,7 @@ pub unsafe fn act(a: &mut App, control: Control) {
             }
         }
         Control::Link(index) => {
-            if let Some(m) = a.widgets.selected() {
+            if let Some(m) = a.widgets.displayed(a.page) {
                 let url = match m.kind {
                     Kind::Github => Some(format!("https://github.com/{}", m.target)),
                     Kind::Website => Some(m.target.clone()),
@@ -1036,13 +1120,20 @@ unsafe fn install_review(a: &mut App) {
             library.selected = Some(id);
             if a.widgets.commit(library, &a.store.root) {
                 a.widgets.review = None;
-                a.widgets.view = if a.widgets.selected().is_some() {
-                    View::Detail
-                } else {
-                    View::Installed
-                };
+                a.widgets.view = View::Installed;
                 a.widgets.cancel_request();
                 a.widgets.readings.clear();
+                if let Some(widget) = a
+                    .widgets
+                    .library
+                    .installed
+                    .iter()
+                    .find(|w| Some(&w.manifest.id) == a.widgets.library.selected.as_ref())
+                    .filter(|w| w.enabled)
+                {
+                    let target = page_id(&widget.manifest.id);
+                    a.navigate(target, 1);
+                }
             }
         }
         Err(error) => a.widgets.status = error,
@@ -1132,6 +1223,10 @@ unsafe fn button(
     ui::button(a, r, label, x, y, w, 23., 0, Action::Widget(control));
 }
 pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
+    if a.widgets.builder.is_some() {
+        widget_builder::draw(a, r);
+        return;
+    }
     if a.widgets.review.is_some() {
         draw_review(a, r);
         return;
@@ -1362,7 +1457,7 @@ unsafe fn draw_review(a: &mut App, r: &mut Renderer) {
         r.text(&m.permission(), 36., 135., 478., 10., false, DIM);
     }
     r.text(
-        "Native widget API 1 · no scripts, executables or background services",
+        &format!("Native widget API {} · a dedicated notch page", m.schema),
         36.,
         193.,
         478.,
@@ -1399,9 +1494,38 @@ unsafe fn draw_detail(a: &mut App, r: &mut Renderer) {
         a.widgets.view = View::Installed;
         return;
     };
+    draw_detail_for(a, r, m, false);
+}
+pub unsafe fn draw_page(a: &mut App, r: &mut Renderer, page: usize) {
+    let Some(manifest) = a
+        .widgets
+        .library
+        .page(page)
+        .filter(|w| w.enabled)
+        .map(|w| w.manifest.clone())
+    else {
+        return;
+    };
+    if let Some(layout) = &manifest.layout {
+        button(a, r, "Manage widgets", 36., 38., 124., Control::Manage);
+        button(a, r, "Edit layout", 314., 38., 98., Control::EditLayout);
+        button(a, r, "Export", 428., 38., 80., Control::Share);
+        widget_layout::render(a, r, &manifest, layout, 36., 76., 1., None, false);
+    } else {
+        draw_detail_for(a, r, manifest, true);
+    }
+    r.text(&a.widgets.status, 36., 246., 478., 8.5, false, DIM);
+}
+unsafe fn draw_detail_for(a: &mut App, r: &mut Renderer, m: Manifest, standalone: bool) {
+    if standalone {
+        button(a, r, "Manage widgets", 36., 38., 124., Control::Manage);
+        button(a, r, "Layout", 237., 38., 80., Control::EditLayout);
+    }
     r.text(&m.name, 38., 78., 380., 15., true, WHITE);
-    button(a, r, "‹", 442., 75., 28., Control::Next(-1));
-    button(a, r, "›", 480., 75., 28., Control::Next(1));
+    if !standalone {
+        button(a, r, "‹", 442., 75., 28., Control::Next(-1));
+        button(a, r, "›", 480., 75., 28., Control::Next(1));
+    }
     match m.kind {
         Kind::Github | Kind::Website => {
             let cached = a.widgets.readings.get(&m.key());
@@ -1524,6 +1648,7 @@ unsafe fn draw_detail(a: &mut App, r: &mut Renderer) {
             button(a, r, "Tasks", 36., 187., 94., Control::Native(4));
             button(a, r, "Focus timer", 140., 187., 110., Control::Native(1));
         }
+        Kind::Custom => {}
         Kind::Links => {
             for (i, link) in m.links.iter().enumerate() {
                 button(
@@ -1600,6 +1725,10 @@ pub unsafe fn ui_check(a: &mut App, results: &mut Vec<String>) -> Result<(), Str
         .unwrap()
         .save_png(&a.store.root.join("screenshots/widgets-install.png"))?;
     act(a, Control::Install);
+    a.transition = None;
+    a.queued = None;
+    a.open_anim = None;
+    a.draw();
     assert!(a.widgets.review.is_none() && a.widgets.library.installed.len() == 1);
     a.widgets.readings.insert(
         catalog()[0].key(),
@@ -1663,6 +1792,10 @@ pub unsafe fn ui_check(a: &mut App, results: &mut Vec<String>) -> Result<(), Str
     ))?;
     review(a, imported.clone(), false);
     act(a, Control::Install);
+    a.transition = None;
+    a.queued = None;
+    a.open_anim = None;
+    a.draw();
     a.renderer
         .as_ref()
         .unwrap()
@@ -1673,8 +1806,9 @@ pub unsafe fn ui_check(a: &mut App, results: &mut Vec<String>) -> Result<(), Str
     assert_eq!(a.widgets.library.installed.len(), 3);
     assert_eq!(a.widgets.library.installed[2].manifest.version, "1.1.0");
     a.state.pages[4] = false;
+    let widget_page = a.page;
     act(a, Control::Native(4));
-    assert_eq!(a.page, 10);
+    assert_eq!(a.page, widget_page);
     act(a, Control::Tab(false));
     act(a, Control::Remove(2));
     assert_eq!(Library::load(&a.store.root).0.installed.len(), 2);
@@ -1806,6 +1940,39 @@ mod tests {
         assert_eq!(library.installed[1].manifest.id, id);
         library.reorder(0, -1);
         library.reorder(99, 1);
+    }
+    #[test]
+    fn widget_page_identity_is_stable_across_reorder_update_and_legacy_load() {
+        let mut library = Library::default();
+        for m in catalog() {
+            library.install(m, false).unwrap();
+        }
+        let ids = library.page_ids();
+        assert_eq!(ids.len(), 4);
+        assert!(ids.iter().all(|id| *id >= PAGE_COUNT));
+        library.reorder(0, 3);
+        assert_eq!(library.page_ids(), vec![ids[3], ids[1], ids[2], ids[0]]);
+        let mut update = library.installed[3].manifest.clone();
+        update.version = "2.0.0".into();
+        library.install(update, false).unwrap();
+        assert_eq!(library.page_ids()[3], ids[0]);
+        library.installed[3].enabled = false;
+        assert!(!library.page_ids().contains(&ids[0]));
+        let restored: Library =
+            serde_json::from_slice(&serde_json::to_vec(&library).unwrap()).unwrap();
+        assert_eq!(restored.page_ids(), library.page_ids());
+    }
+    #[test]
+    fn custom_example_uses_schema_two_and_rejects_unknown_layout_fields() {
+        let m = parse(include_bytes!(
+            "../../widget-examples/daily-space.luma-widget.json"
+        ))
+        .unwrap();
+        assert_eq!(m.kind, Kind::Custom);
+        assert_eq!(m.schema, 2);
+        let mut json = serde_json::to_value(&m).unwrap();
+        json["layout"]["javascript"] = serde_json::json!("run()");
+        assert!(parse(&serde_json::to_vec(&json).unwrap()).is_err());
     }
     #[test]
     fn github_data_is_bounded_plain_numbers_and_labels_issue_count_truthfully() {

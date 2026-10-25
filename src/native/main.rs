@@ -33,6 +33,8 @@ mod ui;
 mod visualizer;
 mod water;
 mod weather;
+mod widget_builder;
+mod widget_layout;
 mod widgets;
 use chrono::{Local, Timelike};
 use graphics::*;
@@ -72,6 +74,7 @@ pub const WM_FOREGROUND_CHANGED: u32 = WM_APP + 8;
 pub const PAGE_COUNT: usize = 11;
 pub const WM_MIXER_READY: u32 = WM_APP + 18;
 pub const WM_WIDGETS_READY: u32 = WM_APP + 19;
+const WM_TEST_STATE: u32 = WM_APP + 20;
 pub const WM_SETTINGS: u32 = WM_APP + 9;
 pub const WM_CONTEXT_READY: u32 = WM_APP + 10;
 pub const WM_LAUNCHER: u32 = WM_APP + 11;
@@ -127,6 +130,7 @@ pub enum Action {
     Page(i32),
     Dot(usize),
     Widget(widgets::Control),
+    Builder(widget_builder::Control),
     MixerLevel(usize),
     MixerMute(usize),
     MediaPlay,
@@ -823,12 +827,46 @@ impl App {
             }
         }
     }
+    pub fn active_pages(&self) -> Vec<usize> {
+        let mut pages = self.state.active_pages();
+        if self.state.pages[10] {
+            pages.extend(self.widgets.library.page_ids());
+        }
+        pages
+    }
+    pub fn page_enabled(&self, page: usize) -> bool {
+        self.state.pages.get(page).copied().unwrap_or_else(|| {
+            self.state.pages[10] && self.widgets.library.page(page).is_some_and(|w| w.enabled)
+        })
+    }
+    pub fn page_name(&self, page: usize) -> &str {
+        const NAMES: [&str; 11] = [
+            "Music",
+            "Focus",
+            "Water",
+            "Files",
+            "Tasks",
+            "Clipboard",
+            "Capture",
+            "System",
+            "Daily",
+            "Mixer",
+            "Marketplace",
+        ];
+        NAMES.get(page).copied().unwrap_or_else(|| {
+            self.widgets
+                .library
+                .page(page)
+                .map(|w| w.manifest.name.as_str())
+                .unwrap_or("Widget")
+        })
+    }
     pub unsafe fn open(&mut self) {
         if self.settings.is_some() {
             return;
         }
-        if !self.state.pages[self.page] {
-            self.page = self.state.active_pages().first().copied().unwrap_or(0);
+        if !self.page_enabled(self.page) {
+            self.page = self.active_pages().first().copied().unwrap_or(0);
         }
         self.microphone_notice.dismiss();
         self.eyes.update(false, Instant::now());
@@ -898,7 +936,7 @@ impl App {
             || self.widgets.editing()
             || self.water_editor.is_some()
             || self.settings.is_some()
-            || !self.state.pages[target % PAGE_COUNT]
+            || !self.page_enabled(target)
         {
             return;
         }
@@ -909,7 +947,6 @@ impl App {
             KillTimer(self.hwnd, 3);
             self.expanded = false;
         }
-        let target = target % PAGE_COUNT;
         if self.transition.is_some() {
             self.queued = Some((target, direction));
             return;
@@ -992,7 +1029,7 @@ impl App {
         self.draw();
     }
     pub unsafe fn step_page(&mut self, delta: i32) {
-        let pages = self.state.active_pages();
+        let pages = self.active_pages();
         if pages.is_empty() {
             return;
         }
@@ -1191,10 +1228,17 @@ impl App {
             }
             Action::Page(delta) => self.step_page(delta),
             Action::Dot(target) => {
-                let forward = (target + PAGE_COUNT - self.page) % PAGE_COUNT;
-                self.navigate(target, if forward <= PAGE_COUNT / 2 { 1 } else { -1 });
+                let pages = self.active_pages();
+                if let (Some(from), Some(to)) = (
+                    pages.iter().position(|p| *p == self.page),
+                    pages.iter().position(|p| *p == target),
+                ) {
+                    let forward = (to + pages.len() - from) % pages.len();
+                    self.navigate(target, if forward <= pages.len() / 2 { 1 } else { -1 });
+                }
             }
             Action::Widget(control) => widgets::act(self, control),
+            Action::Builder(control) => widget_builder::act(self, control),
             Action::MixerLevel(index) => {
                 mixer::begin(self, index, x);
                 mixer::end(self, x);
@@ -1722,8 +1766,10 @@ impl App {
         self.refresh_foreground(GetForegroundWindow());
         let now = Local::now();
         let mut redraw = self.overview.roll_day(now.date_naive()) && self.page == 8;
-        redraw |=
-            self.expanded && self.page == 10 && self.settings.is_none() && self.launcher.is_none();
+        redraw |= self.expanded
+            && (self.page == 10 || self.widgets.library.page(self.page).is_some())
+            && self.settings.is_none()
+            && self.launcher.is_none();
         if self.eyes.update(self.eyes_eligible(), Instant::now()) {
             self.animate();
             redraw = true;
@@ -2056,7 +2102,7 @@ impl App {
                 self.draw();
             }
             103 => {
-                MessageBoxW(self.hwnd,wide("Luma 1.13.0\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
+                MessageBoxW(self.hwnd,wide("Luma 1.14.0\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
             }
             104 => {
                 PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
@@ -2229,6 +2275,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
             | WM_FOREGROUND_CHANGED
             | WM_MIXER_READY
             | WM_WIDGETS_READY
+            | WM_TEST_STATE
             | WM_CAPTURECHANGED
             | WM_CANCELMODE
             | WM_SYSTEM_MONITOR
@@ -2436,6 +2483,14 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                         launcher::key(a, if delta < 0 { VK_DOWN } else { VK_UP });
                         return;
                     }
+                    if a.widgets.builder.is_some() {
+                        widget_builder::scroll(a, delta);
+                        return;
+                    }
+                    if a.widgets.library.page(a.page).is_some() && a.expanded {
+                        a.step_page(if delta < 0 { 1 } else { -1 });
+                        return;
+                    }
                     if a.page == 10 && a.expanded {
                         widgets::scroll(a, delta);
                         return;
@@ -2496,7 +2551,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                     settings::character(a, w as u16);
                     return;
                 }
-                if a.widgets.editing() {
+                if a.widgets.builder.is_some() {
+                    widget_builder::character(a, w as u16);
+                } else if a.widgets.editing() {
                     widgets::character(a, w as u16);
                 } else if a.overview.editing() {
                     overview::character(a, w as u16);
@@ -2517,7 +2574,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                     launcher::key(a, w as u16);
                     return;
                 }
-                if !widgets::key(a, w as u16)
+                if !widget_builder::key(a, w as u16)
+                    && !widgets::key(a, w as u16)
                     && !overview::key(a, w as u16)
                     && !water::key(a, w as u16)
                     && !todo::key(a, w as u16)
@@ -2670,6 +2728,16 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
             WM_WEATHER => overview::poll(a),
             WM_MIXER_READY => a.poll_mixer(),
             WM_WIDGETS_READY => widgets::poll(a),
+            WM_TEST_STATE if a.synthetic_input => {
+                // Owned test profiles can wait for UI readiness instead of guessing COM startup time.
+                let value=serde_json::json!({
+                    "page":a.page,"expanded":a.expanded,"animating":a.open_anim.is_some()||a.transition.is_some(),
+                    "launcher":a.launcher.as_ref().map(|s|serde_json::json!({"query":s.field.text(),"closing":s.closing,"target":s.results.get(s.selected).map(|e|e.target.as_str())})),
+                    "review":a.widgets.review.is_some(),"builder":a.widgets.builder.is_some(),"pages":a.active_pages()
+                });
+                let _=std::fs::create_dir_all(&a.store.root);
+                let _=std::fs::write(a.store.root.join("ui-state.json"),value.to_string());
+            }
             WM_SYSTEM_MONITOR => a.poll_monitor(),
             WM_BLUETOOTH => {
                 let name = a.bluetooth.as_ref().and_then(|b| b.take());

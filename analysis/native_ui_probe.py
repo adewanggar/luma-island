@@ -124,7 +124,7 @@ try:
     u.GetWindowRect(hwnd, c.byref(rect))
     hover()
     select_dot(4,0)
-    time.sleep(.4)
+    time.sleep(.55)
     click(185, 107)
     assert not u.FindWindowW(None, 'Add task — Luma')
     results.append('PASS page dots select the inline task page')
@@ -155,7 +155,7 @@ try:
     assert state()['Todos'][-1]['DoneAt'] is not None
     results.append('PASS complete task through native notch hit testing')
     select_dot(2,4)
-    time.sleep(.4)
+    time.sleep(.55)
     click(264, 111)
     assert not u.FindWindowW(None, 'Water settings — Luma')
     type_inline('99')
@@ -176,7 +176,7 @@ try:
     assert state()['Water'][-1]['Ml'] == 450
     results.append('PASS Drink button records configured bottle size')
     # Clipboard UI uses only seeded data. It does not read or replace the system clipboard.
-    hover();select_dot(5,2);time.sleep(.4)
+    hover();select_dot(5,2);time.sleep(.55)
     click(440,75)
     assert sum(e['Pinned'] for e in history()['Entries'])==2
     results.append('PASS clipboard row pin persists and sorts favorites')
@@ -192,7 +192,7 @@ try:
     click(440,47);click(349,141)
     assert len(history()['Entries'])==1 and history()['Entries'][0]['Pinned']
     results.append('PASS clipboard delete and Clear preserve pinned entries')
-    select_dot(6,5);time.sleep(.4)
+    select_dot(6,5);time.sleep(.55)
     click(190,77)
     selector=find('Luma — select capture area');send(selector,0x100,0x1B)
     wait_until(lambda:u.IsWindowVisible(hwnd))

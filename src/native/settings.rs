@@ -372,8 +372,8 @@ pub unsafe fn save(a: &mut App) {
             r.remove_image("album");
         }
     }
-    if !a.state.pages[a.page] {
-        a.page = a.state.active_pages().first().copied().unwrap_or(0);
+    if !a.page_enabled(a.page) {
+        a.page = a.active_pages().first().copied().unwrap_or(0);
     }
     if launcher_changed && !a.synthetic_input && !a.preview {
         UnregisterHotKey(a.hwnd, 2);

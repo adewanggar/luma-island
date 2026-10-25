@@ -1,96 +1,160 @@
-# Luma widget API 1
+# Luma widget API 1 & 2
 
-Luma 1.13.0 renders declarative JSON widgets with the native notch renderer. No JavaScript,
-DLLs, executables, HTML, WebView, dependencies or shell commands are loaded by a package.
-Share a `.luma-widget.json` file. Choose **Widgets → Marketplace → Import widget**, review
-the author and access information, then press **Install widget**. Author names are supplied
-by the package and are not verified identities. Imported packages do not install themselves.
+Luma 1.14.0 gives **each enabled widget its own notch page**. Swipe, arrow keys and bottom dots
+navigate between built-in pages and community pages. Widget pages appear after Marketplace;
+**Installed → ↑ / ↓** changes their order in that carousel. Stable page identity comes from the
+package ID and survives reordering, updates and restarts. On/Off removes or restores the page;
+Settings → Features → Widgets & marketplace hides all widget pages and stops the network worker.
 
-The bundled gallery is available offline. There is currently no hosted community catalog,
-account, remote package URL installer, automatic plugin updater or arbitrary-code extension API.
-Community distribution works by sharing and importing files. Use **Export** to share an installed
-widget, and **Create a widget** to open a starter file and this guide in Luma's `widget-dev` folder.
-Do not put secrets in a package; exported packages include their configured target and links.
+## Make a widget inside Luma
 
-## Make a package
+Open **Marketplace → Create a widget**. The native editor stays in the notch:
 
-Copy `widget-examples/my-links.luma-widget.json`, edit it in a text editor and import the file.
-Packages must be UTF-8 JSON, at most 64 KiB, with these fields:
+- Left: a scaled preview, 1–3 column selector, **Full preview**, and **+ Text / Metric / Button / Line**.
+- Click a preview element, or scroll to select it. On the right, edit the page name and element label.
+- Choose a data source for text/metrics, or keep a static metric value. Buttons can open a page,
+  open an HTTPS website, play/pause media, start/pause Focus or log water.
+- **Span** changes the number of columns an element occupies. **↑ / ↓** moves the element;
+  **Remove** removes it. Text has Title/Body and alignment controls.
+- **Save widget** validates and creates its page. **Cancel / Escape** discards the draft. Editing
+  holds the notch open. Full preview uses the same layout pass as the saved widget page.
+- On a widget page, **Edit layout / Layout** reopens the editor; existing API 1 widgets are converted
+  to editable API 2 layouts. Saving an existing layout increments its package version and keeps its ID.
+- **Export** writes a `.luma-widget.json` file into Luma's widget-exports folder and opens that folder.
 
-| Field | Meaning |
-| --- | --- |
-| `schema` | Integer `1` |
-| `id` | Unique lowercase ID, 1–64 characters: letters, digits, dots, hyphens. For example `alice.daily-links`. No leading/trailing dot or `..`. |
-| `name` | Visible name, 1–40 characters |
-| `version` | Three unsigned numbers, e.g. `1.0.0` |
-| `author` | Visible author, 1–60 characters; self-declared |
-| `description` | Plain text, 1–160 characters |
-| `kind` | One of the five kinds below |
-| `target` | Repository or HTTPS website, only for network widgets |
-| `links` | 1–4 `{ "label": "…", "url": "https://…" }` entries, only for `links` |
+## Share or import
 
-Unknown fields, unsupported kinds/API versions, control characters, invalid targets and invalid
-versions are rejected. There are at most 24 installed widgets. A duplicate ID requires a strictly
-newer version; importing and reviewing an update preserves that widget's position and enabled state.
-Installed widgets can be configured without changing their version. Remove widgets from **Installed**.
-Up/down buttons persist their order; the arrows in an open widget follow that order and skip disabled
-widgets. Order is local to the Widgets page; the standard Luma page IDs stay fixed.
+Choose **Marketplace → Import widget**, select a UTF-8 `.luma-widget.json` file, review the package,
+then press **Install widget**. Its new page opens after installation. Importing a strictly newer
+version with the same ID updates that page, preserving enabled state and order. Duplicate versions
+and downgrades are rejected. Removing a widget removes its page and manifest from the library.
 
-## Widget kinds
+The bundled gallery works offline; community distribution currently uses shared files. There is no
+hosted community catalog, remote package installer or automatic updater. Author names are supplied
+by packages, not verified identities. Packages are native declarative data: no scripts, DLLs, HTML,
+WebView, executables, process-launch commands or arbitrary request headers are loaded.
 
-- **`links`**: native buttons for 1–4 HTTPS links. Each label is 1–36 characters. Opens the default
-  browser only after the user clicks. No network request is made just to render the widget.
-- **`github`**: `target` is a public `owner/repository`. Shows stars, forks and the GitHub count of
-  open issues **including pull requests** using `GET https://api.github.com/repos/{owner}/{repo}`.
-  Refreshes every five minutes while visible, without authentication or private-repository access.
-  GitHub rate-limit responses back off for at least an hour. [GitHub REST repository API](https://docs.github.com/en/rest/repos/repos#get-a-repository).
-- **`website`**: `target` is a public HTTPS website. Sends a HEAD request and shows its actual status
-  code and request time (including connection/TLS/proxy work). It does not download or execute the page.
-  Checks once per minute while visible. Redirects are shown as redirect responses and are not followed.
-  Servers that reject HEAD report their actual error status, not a claim that the entire website is down.
-  This is a live check in the notch, not an unattended uptime monitoring service.
-- **`music`**: uses Luma's existing Windows SMTC metadata and controls. Requires Music enabled in
-  Settings. Compatible players include Spotify and supported browser media sessions. No Spotify API
-  authentication or account access is added. `target` and `links` must be empty or omitted.
-- **`productivity`**: unfinished Luma task count and the current focus timer, with shortcuts to their
-  full pages. Data remains local. Shortcuts respect enabled features. No `target` or `links`.
+## API 2 example: a custom page
 
-Example GitHub widget:
+See [daily-space.luma-widget.json](widget-examples/daily-space.luma-widget.json). The complete example
+is shipped next to this guide. Its layout contains a title, two live metrics, two buttons and a divider:
 
 ```json
 {
-  "schema": 1,
-  "id": "alice.my-project",
-  "name": "My project",
+  "schema": 2,
+  "id": "community.daily-space",
+  "name": "Ruang Harian",
   "version": "1.0.0",
-  "author": "Alice",
-  "description": "Public repository activity.",
-  "kind": "github",
-  "target": "rust-lang/rust"
+  "author": "Nama Kamu",
+  "description": "Jam dan tugas dalam satu halaman notch.",
+  "kind": "custom",
+  "layout": {
+    "columns": 2,
+    "gap": 8,
+    "elements": [
+      { "type": "text", "text": "Selamat berkarya!", "title": true, "span": 2 },
+      { "type": "metric", "text": "Sekarang", "binding": "clock.time" },
+      { "type": "metric", "text": "Tugas tersisa", "binding": "tasks.pending" },
+      { "type": "button", "text": "Buka Tasks", "action": { "type": "page", "page": "tasks" } },
+      { "type": "button", "text": "Play / pause", "action": { "type": "media_toggle" } },
+      { "type": "divider", "span": 2 }
+    ]
+  }
 }
 ```
 
-For a website use `"kind": "website", "target": "https://example.com"` instead. Several widgets
-can use the same kind with different IDs and targets. Configure their target inside the notch.
+## Manifest
 
-## Network and storage
+| Field | Meaning |
+| --- | --- |
+| schema | `1` for existing preset widgets; `2` for editable layouts |
+| id | Unique lowercase ID, 1–64 letters/digits/dots/hyphens; no leading/trailing dot or `..` |
+| name | Page name, 1–40 characters |
+| version | Three unsigned integers, e.g. `1.0.0` |
+| author | Self-declared author, 1–60 characters |
+| description | Plain text, 1–160 characters |
+| kind | `custom`, `links`, `github`, `website`, `music`, `productivity` |
+| target | Public owner/repository for github; HTTPS URL for website; omitted for other kinds |
+| links | 1–4 `{ "label": "...", "url": "https://..." }` entries, only for links |
+| layout | Required for schema 2; forbidden in schema 1 |
 
-Network work runs on a lazy worker with 512 KiB stack, bounded command/result queues and bounded
-responses (GitHub JSON at most 256 KiB). Only the currently open, enabled network widget is polled.
-Closing the notch, switching away, disabling Widgets or locking Windows cancels queued/in-flight
-results. In-flight Windows calls finish within their configured timeouts; no UI-thread wait is used.
-Hidden widgets do not refresh. Cached readings are session-only, timestamped and never presented as
-continuous monitoring. Manual refresh is throttled to 15 seconds and respects error backoff.
+A `custom` widget requires schema 2. All other kinds may use schema 1 presets or schema 2 layouts.
+API 1 files remain supported and also get their own pages. The old link examples in widget-examples
+can be imported directly, then customized with **Layout**. Unknown fields, unsupported types/API
+versions, invalid IDs/targets and control characters are rejected. Maximum 24 installed widgets,
+64 KiB per package. Extremely unlikely page-ID hash collisions are rejected instead of sharing pages.
 
-Network targets and link actions require HTTPS with a DNS hostname; credentials, explicit ports,
-IP literals, local-only names, fragments, whitespace and backslashes are rejected. Use ASCII or
-percent-encoded URLs. Windows handles TLS certificate verification. Requests disable cookies and
-automatic Windows sign-in and never follow redirects. This narrow API does not grant filesystem,
-clipboard, process-launch, user-token, or arbitrary request-header access. It is not a general
-network sandbox; DNS/proxy behavior is supplied by Windows.
+## Layout grid
 
-Installed manifests, enabled states, order and the selected widget are saved in
-`%LOCALAPPDATA%\Luma\widgets.json` (or `LUMA_DATA` for test profiles). Writes replace the file atomically;
-failed saves do not apply changes in memory. Removing a widget removes its manifest from that library.
-Exports and starter files are ordinary user-visible JSON files in `widget-exports` and `widget-dev`.
-They are retained until the user removes them. Luma does not silently download plugin updates.
+Pages are 560 × 276 logical pixels. The component canvas is 488 × 164, below the shared clock/header
+and page controls. Layouts have 1–3 columns, a gap of 4–16 pixels (default 8), and 1–12 elements.
+Elements flow left-to-right, then into the next row; `span` defaults to 1 and must fit the column count.
+Each row uses its tallest element. Layouts exceeding the canvas height are rejected; use more columns,
+smaller spans or fewer elements. Coordinates and font/theme styling are owned by Luma.
+
+| Element type | Fields | Height |
+| --- | --- | --- |
+| text | text; optional binding; title=false/true; align=left/center/right | 24 / 32 px |
+| metric | text label; binding or static value; align | 48 px |
+| button | text label (max 36 characters); action | 30 px |
+| divider | span; no text, binding or action | 10 px |
+
+Text/value fields are plain text up to 120 characters. Title only changes text styling. Native fonts,
+black surface, theme accent, clipping and subtle hover zoom apply consistently to all widget pages.
+Bottom dots use a window of at most 13 markers as the carousel grows; arrows/swipes reach every page.
+
+## Data bindings
+
+| Binding | Value |
+| --- | --- |
+| clock.time / date.short | Local Windows time/date |
+| tasks.pending | Number of unfinished Luma tasks |
+| water.today | Today's logged water |
+| focus.remaining | Focus timer remaining |
+| media.title / media.artist | Existing Windows SMTC session metadata |
+| system.cpu / system.ram | Cached system monitor values |
+| network.title / network.detail | Status/count summary from this github or website widget |
+
+Feature switches are respected: disabled features return Disabled, unavailable metrics return
+Unavailable, and a widget does not silently enable a monitor/player. System readings use the existing
+monitor service and its background cadence. Network bindings require kind github or website;
+custom widgets cannot initiate extra network requests through a binding.
+
+## Button actions
+
+```json
+{ "type": "website", "url": "https://github.com" }
+{ "type": "page", "page": "tasks" }
+{ "type": "media_toggle" }
+{ "type": "focus_toggle" }
+{ "type": "drink" }
+```
+
+Page targets: music, focus, water, files, tasks, clipboard, capture, system, daily, mixer, marketplace.
+Actions requiring a disabled feature show an inline explanation. Preview buttons do not execute actions.
+Website links open only after the user clicks a saved widget button. No arbitrary shell commands.
+
+## Providers, network and storage
+
+GitHub uses the public [repository REST API](https://docs.github.com/en/rest/repos/repos#get-a-repository)
+without account/token access. Counts include stars, forks and open issues **including pull requests**.
+Website monitoring sends HTTPS HEAD and reports its actual status/latency, including redirects or HEAD
+rejection. It does not run or download the page, follow redirects, or claim unattended uptime monitoring.
+Music uses existing Windows SMTC controls; productivity uses local tasks/Focus. These are also the
+preset layouts available from the bundled gallery.
+
+Only the currently visible, enabled network widget is polled: GitHub every 300 seconds, websites every
+60 seconds. The lazy native worker has bounded queues, bounded JSON (256 KiB), 512 KiB stack and finite
+WinHTTP timeouts. Hiding/switching away cancels results and pauses polling. Disabling Widgets or locking
+Windows releases the worker without a UI-thread join. Manual refresh is limited to 15 seconds and
+respects provider backoff; GitHub 403/429 waits an hour. Cached readings are session-only.
+
+HTTPS targets require DNS hostnames, without credentials, explicit ports, IP literals, local-only names,
+fragments, whitespace, backslashes or raw quotes or angle/curly brackets. Use ASCII or percent-encoded URLs.
+Windows verifies TLS; cookies, automatic Windows sign-in and redirect following are disabled. This is
+not a general network sandbox; DNS and proxy behavior come from Windows. Do not put secrets in a
+package: exports contain configured targets, links, labels and layout definitions.
+
+Library storage is `%LOCALAPPDATA%\Luma\widgets.json` (or LUMA_DATA in tests). Atomic writes commit
+manifests, order, enabled states and selection together. Failed saves leave the draft open and the
+current library unchanged. Exported files remain in widget-exports until the user removes them.

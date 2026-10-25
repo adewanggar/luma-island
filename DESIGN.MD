@@ -1,7 +1,7 @@
 # Luma — UI & Motion Design Guide
 
 Panduan untuk membuat aplikasi lain dengan bahasa visual dan gerakan yang serupa dengan Luma.
-Referensi: implementasi Luma 1.13.0. Dokumen ini bisa disalin ke repository aplikasi baru.
+Referensi: implementasi Luma 1.14.0. Dokumen ini bisa disalin ke repository aplikasi baru.
 
 ## 1. Arah desain
 
@@ -308,7 +308,7 @@ Untuk aplikasi baru:
 - Sediakan akses keyboard untuk tindakan penting dan nama aksesibel pada tombol ikon.
 - Jangan mengandalkan hover atau warna saja untuk menjelaskan fungsi.
 - Periksa kontras, skala DPI, teks panjang, dan ruang antarindikator.
-- Sediakan pilihan **Reduced motion**: hilangkan overshoot dan dekorasi bergerak, dengan transisi singkat atau perubahan langsung. Luma 1.13.0 belum memiliki pengaturan Reduced motion khusus; ini pedoman adaptasi.
+- Sediakan pilihan **Reduced motion**: hilangkan overshoot dan dekorasi bergerak, dengan transisi singkat atau perubahan langsung. Luma 1.14.0 belum memiliki pengaturan Reduced motion khusus; ini pedoman adaptasi.
 - Hentikan frame timer setelah animasi selesai atau indikator tidak terlihat.
 - Kerjakan I/O dan pencarian yang berat di luar jalur render/input.
 - Pakai cache dan daftar yang dibatasi; virtualisasikan daftar panjang.
@@ -414,6 +414,8 @@ Respons berlangsung singkat, mengantre dengan batas waktu dan cooldown, serta me
 
 ### Widget komunitas
 
-Marketplace memakai daftar berjarak dengan pemisah tipis, bukan kumpulan kartu. Tab Installed/Marketplace, konfigurasi dan ulasan pemasangan tetap berada di notch. Lebar 560 px dan tinggi 276 px menyediakan tiga baris daftar, kontrol urutan, serta footer status tanpa memindahkan titik navigasi dari bawah. Semua tombol memakai hover zoom yang sama dengan kontrol native lain. Detail widget mempertahankan header jam/baterai; perubahan halaman memakai transisi notch yang sudah ada.
+Widget aktif menjadi halaman carousel sendiri dengan identitas stabil dan transisi halaman yang sama. Marketplace adalah pengelola instalasi/urutan; pengelola memakai daftar dengan pemisah tipis. Semua halaman widget berukuran 560 × 276 px, dengan kanvas elemen 488 × 164 px di bawah header dan kontrol halaman. Titik navigasi tetap di bawah dan memakai jendela maksimal 13 penanda saat jumlah halaman bertambah.
 
-Widget API 1 menyatakan konten/data, sementara Luma mengatur font, warna tema, batas ukuran dan interaksi. Paket tidak memasukkan CSS/HTML atau animasi sendiri. Akibatnya widget buatan komunitas tetap memakai bahasa visual Luma dan tidak menambahkan renderer atau frame loop baru.
+Editor layout tetap di notch: preview skala setengah di kiri, inspector di kanan, pilihan 1–3 kolom, Span, urutan, Title/Body, alignment dan sumber data. Full preview menggunakan renderer dan perhitungan grid yang sama dengan halaman tersimpan. Save memvalidasi tinggi layout agar komponen tidak menimpa header/footer; Cancel membuang draft. Tidak ada jendela editor terpisah.
+
+Widget API 2 menyatakan teks, metrik, tombol dan pemisah beserta data/action yang didukung. Luma mengatur font, ukuran komponen, clipping, warna tema dan hover zoom. Paket komunitas tetap mengikuti bahasa visual aplikasi tanpa memasukkan CSS/HTML atau frame loop sendiri.

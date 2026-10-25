@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "community.my-links",
+  "name": "My daily links",
+  "version": "1.0.0",
+  "author": "Your name",
+  "description": "The places I visit every day, one click from the notch.",
+  "kind": "links",
+  "links": [
+    { "label": "GitHub", "url": "https://github.com" },
+    { "label": "Spotify web player", "url": "https://open.spotify.com" }
+  ]
+}

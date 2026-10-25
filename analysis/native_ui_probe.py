@@ -74,7 +74,7 @@ def page(steps):
         time.sleep(.37)
 
 def select_dot(target,current):
-    count=10
+    count=11
     start=320-(15+(count-1)*8.5)/2
     x=start+target*8.5+(11 if current<target else 0)+(7.5 if current==target else 2)
     click(int(x+.5),155)

@@ -78,6 +78,8 @@ pub fn commands() -> Vec<Entry> {
         ("Luma Settings", "settings"),
         ("Clipboard history", "clipboard"),
         ("App volume mixer", "mixer"),
+        ("Installed widgets", "widgets"),
+        ("Widget marketplace", "marketplace"),
         ("Screenshot an area", "screenshot"),
         ("Screenshot entire screen", "screenshot-full"),
         ("Start / pause focus timer", "focus"),
@@ -632,7 +634,7 @@ pub unsafe fn open(a: &mut App) {
         SetForegroundWindow(a.dialog);
         return;
     }
-    if a.capture.selecting || a.capture.busy || a.mixer.drag.is_some() {
+    if a.capture.selecting || a.capture.busy || a.mixer.drag.is_some() || a.widgets.editing() {
         return;
     }
     if a.overview.editing() {
@@ -830,6 +832,7 @@ pub unsafe fn execute(a: &mut App, index: usize) {
         let page = match entry.target.as_str() {
             "clipboard" => Some(5),
             "mixer" => Some(9),
+            "widgets" | "marketplace" => Some(10),
             "task" => Some(4),
             "focus" => Some(1),
             "screenshot" | "screenshot-full" => Some(6),
@@ -849,6 +852,16 @@ pub unsafe fn execute(a: &mut App, index: usize) {
             "settings" => settings::open(a),
             "clipboard" => {
                 a.page = 5;
+                a.open();
+            }
+            "widgets" | "marketplace" => {
+                a.widgets.view = if entry.target == "marketplace" {
+                    widgets::View::Gallery
+                } else {
+                    widgets::View::Installed
+                };
+                a.widgets.scroll = 0;
+                a.page = 10;
                 a.open();
             }
             "mixer" => {

@@ -33,6 +33,7 @@ mod ui;
 mod visualizer;
 mod water;
 mod weather;
+mod widgets;
 use chrono::{Local, Timelike};
 use graphics::*;
 use media::*;
@@ -68,8 +69,9 @@ pub const WM_SESSION: u32 = reactions::WM_SESSION;
 pub const WM_CAPTURE_READY: u32 = WM_APP + 6;
 pub const WM_CAPTURE_SELECTION: u32 = WM_APP + 7;
 pub const WM_FOREGROUND_CHANGED: u32 = WM_APP + 8;
-pub const PAGE_COUNT: usize = 10;
+pub const PAGE_COUNT: usize = 11;
 pub const WM_MIXER_READY: u32 = WM_APP + 18;
+pub const WM_WIDGETS_READY: u32 = WM_APP + 19;
 pub const WM_SETTINGS: u32 = WM_APP + 9;
 pub const WM_CONTEXT_READY: u32 = WM_APP + 10;
 pub const WM_LAUNCHER: u32 = WM_APP + 11;
@@ -124,6 +126,7 @@ pub enum Action {
     SettingsClose,
     Page(i32),
     Dot(usize),
+    Widget(widgets::Control),
     MixerLevel(usize),
     MixerMute(usize),
     MediaPlay,
@@ -231,6 +234,7 @@ pub struct App {
     pub store: Store,
     pub focus: FocusTimer,
     pub mixer: mixer::Mixer,
+    pub widgets: widgets::Widgets,
     pub media: MediaState,
     pub visualizer_started: Instant,
     pub worker: Option<MediaWorker>,
@@ -330,6 +334,7 @@ impl App {
         let capture = capture::Capture::new(store.root.clone());
         let launcher_favorites = launcher::load(&store.root);
         let overview = overview::Overview::new(&store.root);
+        let widgets = widgets::Widgets::new(&store.root);
         Ok(Self {
             hwnd,
             scale,
@@ -338,6 +343,7 @@ impl App {
             store,
             focus: FocusTimer::default(),
             mixer: mixer::Mixer::default(),
+            widgets,
             media: MediaState::default(),
             visualizer_started: Instant::now(),
             worker: None,
@@ -549,6 +555,7 @@ impl App {
             return;
         }
         self.mixer_services();
+        widgets::services(self);
         if self.state.pages[7] && !self.session_locked {
             if self.monitor_worker.is_none() {
                 match system_monitor::Worker::start(self.hwnd as isize) {
@@ -857,6 +864,7 @@ impl App {
             || self.capture.selecting
             || self.capture.busy
             || self.overview.editing()
+            || self.widgets.editing()
             || self.mixer.drag.is_some()
             || self.water_editor.is_some()
             || (self.page == 4 && self.todo_editor.is_some())
@@ -887,6 +895,7 @@ impl App {
     }
     pub unsafe fn navigate(&mut self, target: usize, direction: i32) {
         if self.overview.editing()
+            || self.widgets.editing()
             || self.water_editor.is_some()
             || self.settings.is_some()
             || !self.state.pages[target % PAGE_COUNT]
@@ -1016,6 +1025,7 @@ impl App {
             || self.capture.selecting
             || self.capture.busy
             || self.overview.editing()
+            || self.widgets.editing()
             || self.mixer.drag.is_some()
             || self.water_editor.is_some()
             || (self.page == 4 && self.todo_editor.is_some())
@@ -1075,6 +1085,16 @@ impl App {
             .map(|h| h.action)
     }
     pub unsafe fn action(&mut self, action: Action, x: f32) {
+        if self.synthetic_input && std::env::var_os("LUMA_TRACE_ACTIONS").is_some() {
+            log(&format!(
+                "Action {action:?}; page={}; expanded={}; water={:?}",
+                self.page,
+                self.expanded,
+                self.water_editor
+                    .as_ref()
+                    .map(|e| e.fields.each_ref().map(|f| f.text()))
+            ));
+        }
         match action {
             Action::WeatherCity => overview::city(self),
             Action::WeatherChoose(index) => overview::choose_city(self, index),
@@ -1174,6 +1194,7 @@ impl App {
                 let forward = (target + PAGE_COUNT - self.page) % PAGE_COUNT;
                 self.navigate(target, if forward <= PAGE_COUNT / 2 { 1 } else { -1 });
             }
+            Action::Widget(control) => widgets::act(self, control),
             Action::MixerLevel(index) => {
                 mixer::begin(self, index, x);
                 mixer::end(self, x);
@@ -1545,6 +1566,7 @@ impl App {
             || self.capture.selecting
             || !self.dialog.is_null()
             || self.overview.editing()
+            || self.widgets.editing()
             || self.mixer.drag.is_some()
             || self.water_editor.is_some()
         {
@@ -1700,6 +1722,8 @@ impl App {
         self.refresh_foreground(GetForegroundWindow());
         let now = Local::now();
         let mut redraw = self.overview.roll_day(now.date_naive()) && self.page == 8;
+        redraw |=
+            self.expanded && self.page == 10 && self.settings.is_none() && self.launcher.is_none();
         if self.eyes.update(self.eyes_eligible(), Instant::now()) {
             self.animate();
             redraw = true;
@@ -1874,6 +1898,7 @@ impl App {
             || self.settings.as_ref().is_some_and(|s| !s.closing)
             || self.launcher.as_ref().is_some_and(|s| !s.closing)
             || self.overview.editing()
+            || self.widgets.editing()
             || self.mixer.drag.is_some()
             || self.water_editor.is_some()
             || (self.page == 4 && self.todo_editor.is_some())
@@ -2031,7 +2056,7 @@ impl App {
                 self.draw();
             }
             103 => {
-                MessageBoxW(self.hwnd,wide("Luma 1.12.0\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
+                MessageBoxW(self.hwnd,wide("Luma 1.13.0\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
             }
             104 => {
                 PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
@@ -2203,6 +2228,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
             | WM_HOTKEY
             | WM_FOREGROUND_CHANGED
             | WM_MIXER_READY
+            | WM_WIDGETS_READY
             | WM_CAPTURECHANGED
             | WM_CANCELMODE
             | WM_SYSTEM_MONITOR
@@ -2410,6 +2436,10 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                         launcher::key(a, if delta < 0 { VK_DOWN } else { VK_UP });
                         return;
                     }
+                    if a.page == 10 && a.expanded {
+                        widgets::scroll(a, delta);
+                        return;
+                    }
                     if a.page == 9 && a.expanded {
                         mixer::scroll(a, delta);
                         return;
@@ -2466,7 +2496,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                     settings::character(a, w as u16);
                     return;
                 }
-                if a.overview.editing() {
+                if a.widgets.editing() {
+                    widgets::character(a, w as u16);
+                } else if a.overview.editing() {
                     overview::character(a, w as u16);
                 } else if a.water_editor.is_some() {
                     water::character(a, w as u16);
@@ -2485,7 +2517,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                     launcher::key(a, w as u16);
                     return;
                 }
-                if !overview::key(a, w as u16)
+                if !widgets::key(a, w as u16)
+                    && !overview::key(a, w as u16)
                     && !water::key(a, w as u16)
                     && !todo::key(a, w as u16)
                 {
@@ -2636,6 +2669,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
             }
             WM_WEATHER => overview::poll(a),
             WM_MIXER_READY => a.poll_mixer(),
+            WM_WIDGETS_READY => widgets::poll(a),
             WM_SYSTEM_MONITOR => a.poll_monitor(),
             WM_BLUETOOTH => {
                 let name = a.bluetooth.as_ref().and_then(|b| b.take());
@@ -2707,6 +2741,16 @@ unsafe fn run() -> Result<(), String> {
             .map_err(|_| "Mixer test thread panicked")??;
         std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
         std::fs::write(root.join("mixer-test-results.txt"), result.join("\n"))
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    if args.iter().any(|s| s == "--widgets-live-check") {
+        let root = Store::new().root;
+        let results = std::thread::spawn(widgets::live_check)
+            .join()
+            .map_err(|_| "Widget check thread panicked")??;
+        std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+        std::fs::write(root.join("widgets-live-results.txt"), results.join("\n"))
             .map_err(|e| e.to_string())?;
         return Ok(());
     }

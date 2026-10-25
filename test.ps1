@@ -15,8 +15,12 @@ try {
     $app = Join-Path $PSScriptRoot 'dist\Luma\Luma.exe'
     $root = Join-Path $PSScriptRoot ('analysis\luma-verification-' + [Guid]::NewGuid().ToString('N'))
     $env:LUMA_DATA = Join-Path $root 'ui'
-    $ui = Start-Process -FilePath $app -ArgumentList '--ui-test' -PassThru -WindowStyle Hidden
-    if (-not $ui.WaitForExit(20000) -or $ui.ExitCode -ne 0) { throw "UI tests failed: $root" }
+    New-Item -ItemType Directory -Force $env:LUMA_DATA | Out-Null
+    $ui = Start-Process -FilePath $app -ArgumentList '--ui-test' -PassThru -WindowStyle Hidden -RedirectStandardError (Join-Path $env:LUMA_DATA 'stderr.txt')
+    if (-not $ui.WaitForExit(20000) -or $ui.ExitCode -ne 0) {
+        Get-Content (Join-Path $env:LUMA_DATA 'stderr.txt') -ErrorAction SilentlyContinue
+        throw "UI tests failed: $root"
+    }
     Get-Content (Join-Path $env:LUMA_DATA 'ui-test-results.txt')
     & python (Join-Path $PSScriptRoot 'analysis\native_ui_probe.py') $app (Join-Path $root 'controls')
     if ($LASTEXITCODE -ne 0) { throw 'Native controls failed' }
@@ -30,6 +34,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Settings integration failed' }
     & python (Join-Path $PSScriptRoot 'analysis\native_launcher_probe.py') $app (Join-Path $root 'launcher-native')
     if ($LASTEXITCODE -ne 0) { throw 'Launcher controls failed' }
+    & python (Join-Path $PSScriptRoot 'analysis\native_widgets_probe.py') $app (Join-Path $root 'widgets-native')
+    if ($LASTEXITCODE -ne 0) { throw 'Widget marketplace controls failed' }
     foreach ($mode in @('clipboard','capture','context','launcher','activity','monitor','mixer')) {
         $env:LUMA_DATA = Join-Path $root ($mode + '-integration')
         $integration = Start-Process -FilePath $app -ArgumentList ('--' + $mode + '-test') -PassThru -WindowStyle Hidden

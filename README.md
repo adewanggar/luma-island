@@ -1,4 +1,4 @@
-# Luma 1.12.0
+# Luma 1.13.0
 
 Desktop notch untuk Windows, dibangun ulang memakai **Rust dan API Windows native** berdasarkan analisis MCP REA + Ghidra terhadap aplikasi referensi. Nama, ikon, dan ilustrasi kini memakai identitas **Luma**. Source utama ada di `src/native`; runtime aplikasi tidak memakai WPF, .NET, Electron, atau WebView.
 
@@ -72,11 +72,21 @@ Mikrofon diperiksa di worker setiap dua detik; download menggunakan notifikasi p
 ## Fitur
 
 - Pengaturan menyatu di notch: klik **⚙** saat notch terbuka, **Luma Settings** di Start Menu, **Settings** di tray, atau ketik `>settings` di launcher. Notch melebar dengan animasi dan bounce ringan. Lima tab General, Features, Context, Clipboard dan Appearance memuat semua opsi tanpa jendela tambahan. **Save** menerapkan pilihan; **Close / Esc** membuang perubahan yang belum disimpan. Shortcut portable: `Luma.exe --settings`.
-- Pilih fitur aktif di tab **Features**: Music, Focus, Water, Files, Tasks, Clipboard, Capture, System Monitor, Daily Overview, Per-app Volume Mixer dan Quick Launcher. Halaman yang mati dilewati oleh swipe, panah dan titik navigasi. Semua halaman boleh dimatikan; tombol Settings tetap tersedia. Music menghentikan layanan medianya, Focus dijeda, pengingat Water/Tasks tidak ditampilkan dan Clipboard berhenti mengumpulkan riwayat saat fiturnya mati. Data tetap tersimpan. Hentikan rekaman sebelum menonaktifkan Capture.
+- Pilih fitur aktif di tab **Features**: Music, Focus, Water, Files, Tasks, Clipboard, Capture, System Monitor, Daily Overview, Per-app Volume Mixer, Widgets & marketplace dan Quick Launcher. Halaman yang mati dilewati oleh swipe, panah dan titik navigasi. Semua halaman boleh dimatikan; tombol Settings tetap tersedia. Music menghentikan layanan medianya, Focus dijeda, pengingat Water/Tasks tidak ditampilkan dan Clipboard berhenti mengumpulkan riwayat saat fiturnya mati. Data tetap tersimpan. Hentikan rekaman sebelum menonaktifkan Capture.
 - Di tab **Context**, preview clipboard, kontrol mikrofon, indikator download, mode minimal saat bermain game, ekspresi mengetik dan ekspresi Night Light dapat diatur satu per satu. Di **Clipboard**, atur pengumpulan riwayat dan masa simpan; item pin tetap disimpan. **← / →** mengganti tab; **Tab**, **Space**, **Enter**, **Esc** mengoperasikan pengaturan melalui keyboard.
 
 - Visualizer musik: lima batang bergerak naik-turun selama status musik Play, di notch tertutup maupun header saat terbuka. Animasi berhenti saat Pause atau indikator tersembunyi. Ini animasi status pemutaran, tanpa mengambil sampel audio.
 - Idle mascot: dua mata oval sesekali menggantikan jam saat notch tertutup, melirik dan berkedip selama tujuh detik. Jam bergulir ke atas saat mata masuk dari bawah; saat kembali, mata turun dan jam masuk dari atas (380 ms). Hover/notifikasi menghentikannya; nonaktifkan melalui **Idle eyes** di Settings atau Luma Mascot di tray. Tidak aktif pada mode garis browser atau saat merekam layar.
+
+## Plugin & Widget Marketplace
+
+Buka halaman **Widgets**, atau cari `>marketplace` / `>widgets` di Quick Launcher. Tab **Marketplace** menyediakan galeri awal: GitHub repository (stars, forks, isu + pull request terbuka), Website monitor (status HTTP + waktu respons), Music companion (Spotify/YouTube melalui kontrol musik Windows), dan Daily focus (tugas + timer). Klik **Review**, ubah repository/alamat website di dalam notch bila perlu, lalu **Install widget**. Tidak ada widget yang dipasang otomatis.
+
+Tab **Installed** memiliki tombol **On/Off**, **Open**, panah **↑/↓** untuk urutan, dan **Remove**. Panah di detail widget mengikuti urutan tersebut dan melewati widget nonaktif. **Configure** mengubah target; **Export** membuat file yang dapat dibagikan. Urutan widget ada di dalam halaman Widgets; halaman fitur utama tetap memakai ID yang sama. **Settings → Features → Widgets & marketplace** mematikan seluruh fitur dan worker-nya.
+
+Widget komunitas memakai file `.luma-widget.json`: klik **Import widget**, pilih file, tinjau metadata/aksesnya, lalu pasang. Import ID yang sama dengan versi lebih baru memperbarui widget di posisi yang sama dan mempertahankan status aktifnya. **Create a widget** menyiapkan contoh JSON serta panduan di folder lokal, lalu membuka folder itu. [WIDGETS.md](WIDGETS.md) menjelaskan API dan [contoh widget](widget-examples/my-links.luma-widget.json) bisa langsung diedit dan diimpor.
+
+Galeri awal dibundel offline; belum ada server katalog komunitas. Plugin berupa definisi JSON dengan renderer native, bukan JavaScript/DLL atau proses tambahan. Maksimal 24 widget, ukuran paket 64 KiB. Nama pembuat berasal dari paket dan bukan identitas terverifikasi. Widget jaringan hanya memantau ketika detailnya terlihat: GitHub tiap 5 menit, website tiap 60 detik. Website memakai HTTPS HEAD; redirect ditampilkan tanpa diikuti. Tidak ada akun/token GitHub, cookies atau login Windows otomatis. GitHub hanya mendukung repository publik; website yang menolak HEAD menampilkan status yang sebenarnya. Ini pemeriksaan saat widget dibuka, bukan layanan uptime di latar belakang. Refresh manual dibatasi dan mengikuti jeda saat layanan sibuk. Uji jaringan eksplisit: `Luma.exe --widgets-live-check`.
 
 ## Per-App Volume Mixer
 

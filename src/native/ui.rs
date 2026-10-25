@@ -5,7 +5,9 @@ pub const MUSIC_SEEK_X: f32 = 110.0;
 pub const MUSIC_SEEK_WIDTH: f32 = 266.0;
 pub const SHELF_VISIBLE: usize = 4;
 pub fn page_size(page: usize) -> (f32, f32) {
-    if page == 8 {
+    if page == 10 {
+        (widgets::WIDTH, widgets::HEIGHT)
+    } else if page == 8 {
         (overview::WIDTH, overview::HEIGHT)
     } else if page == 9 {
         (mixer::WIDTH, mixer::HEIGHT)
@@ -378,7 +380,7 @@ unsafe fn settings_panel(a: &mut App, r: &mut Renderer, width: f32) {
     } else if tab == 3 {
         1
     } else {
-        11
+        PAGE_COUNT + 1
     }))
         .map(|i| s.value(i))
         .collect();
@@ -958,7 +960,7 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
     }
     r.restore(page_clip);
     r.ox = left;
-    if a.water_editor.is_some() || a.overview.editing() {
+    if a.water_editor.is_some() || a.overview.editing() || a.widgets.editing() {
         shared_header(a, r, w);
         r.restore(clip);
         return;
@@ -1198,6 +1200,7 @@ unsafe fn header(a: &App, r: &mut Renderer) {
                 "System",
                 "Daily",
                 "Mixer",
+                "Widgets",
             ][a.page]
         },
         110.0,
@@ -1370,6 +1373,7 @@ unsafe fn page(a: &mut App, r: &mut Renderer, p: usize, offset: f32, interactive
         7 => system_page(a, r),
         8 => overview::draw(a, r),
         9 => mixer::draw(a, r),
+        10 => widgets::draw(a, r),
         _ => {}
     }
     if !interactive {

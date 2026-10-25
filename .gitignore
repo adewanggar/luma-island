@@ -27,4 +27,5 @@ analysis/rebuilt-*/
 !/analysis/native_installer_probe.py
 !/analysis/native_daily_probe.py
 !/analysis/native_weather_probe.py
+!/analysis/native_widgets_probe.py
 /scripts/__pycache__/

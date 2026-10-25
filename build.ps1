@@ -18,6 +18,11 @@ try {
         (Get-FileHash -LiteralPath $sourceExe).Hash -ne (Get-FileHash -LiteralPath $outputExe).Hash) {
         Copy-Item -LiteralPath $sourceExe -Destination $outputExe
     }
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'README.md') -Destination (Join-Path $output 'README.md')
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'WIDGETS.md') -Destination (Join-Path $output 'WIDGETS.md')
+    $widgetExamples = Join-Path $output 'widget-examples'
+    New-Item -ItemType Directory -Force $widgetExamples | Out-Null
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'widget-examples\my-links.luma-widget.json') -Destination (Join-Path $widgetExamples 'my-links.luma-widget.json')
     if ($Installer) {
         $compiler = Join-Path $PSScriptRoot 'tools\innosetup\tools\ISCC.exe'
         if (-not (Test-Path -LiteralPath $compiler)) { $compiler = (Get-Command ISCC.exe -ErrorAction Stop).Source }

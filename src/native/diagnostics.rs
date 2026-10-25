@@ -14,6 +14,7 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
         "system",
         "daily",
         "mixer",
+        "widgets",
     ]
     .into_iter()
     .enumerate()
@@ -38,6 +39,7 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
     if workflow {
         overview_check(a, &mut results)?;
         mixer_check(a, &mut results)?;
+        widgets::ui_check(a, &mut results)?;
         activity_check(a, &mut results)?;
         a.page = 2;
         a.hover = false;
@@ -654,7 +656,7 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
         a.settings.as_mut().unwrap().draft = saved_state.clone();
         // Keep only Focus and Tasks to exercise stable IDs and circular navigation.
         a.settings.as_mut().unwrap().draft.pages = [
-            false, true, false, false, true, false, false, false, false, false,
+            false, true, false, false, true, false, false, false, false, false, false,
         ];
         settings::save(a);
         settings::close(a);

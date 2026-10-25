@@ -1,7 +1,7 @@
 # Luma — UI & Motion Design Guide
 
 Panduan untuk membuat aplikasi lain dengan bahasa visual dan gerakan yang serupa dengan Luma.
-Referensi: implementasi Luma 1.12.0. Dokumen ini bisa disalin ke repository aplikasi baru.
+Referensi: implementasi Luma 1.13.0. Dokumen ini bisa disalin ke repository aplikasi baru.
 
 ## 1. Arah desain
 
@@ -132,6 +132,7 @@ Notch Luma memiliki bahu lengkung yang menyatu dengan tepi atas layar dan sudut 
 | Launcher | 560 × 272 px |
 | Daily Overview | 560 × 272 px |
 | Per-app Mixer | 520 × 248 px |
+| Widgets & Marketplace | 560 × 276 px |
 | Settings | 600 × 286 px |
 
 Surface yang sama dapat berubah ukuran mengikuti tugas. Pada aplikasi besar, terapkan pola ini pada panel atau area kerja yang relevan.
@@ -307,7 +308,7 @@ Untuk aplikasi baru:
 - Sediakan akses keyboard untuk tindakan penting dan nama aksesibel pada tombol ikon.
 - Jangan mengandalkan hover atau warna saja untuk menjelaskan fungsi.
 - Periksa kontras, skala DPI, teks panjang, dan ruang antarindikator.
-- Sediakan pilihan **Reduced motion**: hilangkan overshoot dan dekorasi bergerak, dengan transisi singkat atau perubahan langsung. Luma 1.12.0 belum memiliki pengaturan Reduced motion khusus; ini pedoman adaptasi.
+- Sediakan pilihan **Reduced motion**: hilangkan overshoot dan dekorasi bergerak, dengan transisi singkat atau perubahan langsung. Luma 1.13.0 belum memiliki pengaturan Reduced motion khusus; ini pedoman adaptasi.
 - Hentikan frame timer setelah animasi selesai atau indikator tidak terlihat.
 - Kerjakan I/O dan pencarian yang berat di luar jalur render/input.
 - Pakai cache dan daftar yang dibatasi; virtualisasikan daftar panjang.
@@ -409,3 +410,10 @@ Jika panduan ini disalin ke repository baru, pertahankan token dan prinsipnya; b
 - Offline: tinggi mata asimetris dengan tanda tanya kecil yang bergerak dan berdenyut di tengah.
 
 Respons berlangsung singkat, mengantre dengan batas waktu dan cooldown, serta mengalah pada hover, editor, game, perekaman dan sesi terkunci. Frame clock berhenti setelah selesai. Perubahan status awal membentuk baseline senyap; baca metadata sistem dan jangan mengubah pengaturan perangkat untuk memicu ekspresi.
+
+
+### Widget komunitas
+
+Marketplace memakai daftar berjarak dengan pemisah tipis, bukan kumpulan kartu. Tab Installed/Marketplace, konfigurasi dan ulasan pemasangan tetap berada di notch. Lebar 560 px dan tinggi 276 px menyediakan tiga baris daftar, kontrol urutan, serta footer status tanpa memindahkan titik navigasi dari bawah. Semua tombol memakai hover zoom yang sama dengan kontrol native lain. Detail widget mempertahankan header jam/baterai; perubahan halaman memakai transisi notch yang sudah ada.
+
+Widget API 1 menyatakan konten/data, sementara Luma mengatur font, warna tema, batas ukuran dan interaksi. Paket tidak memasukkan CSS/HTML atau animasi sendiri. Akibatnya widget buatan komunitas tetap memakai bahasa visual Luma dan tidak menambahkan renderer atau frame loop baru.

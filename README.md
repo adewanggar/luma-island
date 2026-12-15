@@ -8,6 +8,12 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/adewanggar/luma-island/releases/latest/download/LumaSetup.exe"><strong>↓ Unduh Luma untuk Windows x64 (.exe)</strong></a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/adewanggar/luma-island/releases/latest">Catatan rilis</a>
+</p>
+
+<p align="center">
   <a href="#mulai">Mulai</a> &nbsp;·&nbsp;
   <a href="#lirik-youtube">Lirik</a> &nbsp;·&nbsp;
   <a href="#galeri">Galeri</a> &nbsp;·&nbsp;
@@ -26,17 +32,21 @@
 
 ## Mulai
 
-**Sudah punya paket Luma?** Jalankan `LumaSetup.exe` untuk memasang aplikasi tanpa akses administrator, atau buka `Luma.exe` dari paket portabel. Jika memperbarui Luma, tutup aplikasi lewat ikon di area notifikasi Windows lalu jalankan installer.
+1. [Unduh LumaSetup.exe](https://github.com/adewanggar/luma-island/releases/latest/download/LumaSetup.exe). Jika sudah memakai Luma, pilih **Exit** dari ikon Luma di area notifikasi Windows.
+2. Jalankan installer tanpa akses administrator. Jika kamu memperbarui aplikasi, pengaturan dan data tetap tersimpan.
+3. Arahkan kursor ke tengah atas layar, lalu ke garis bawah panel untuk melihat deretan ikon. Pilih halaman yang ingin kamu pakai lewat **Settings → Features**, lalu klik **Save**.
 
-**Menggunakan kode dari GitHub?** Siapkan Rust stable dengan target MSVC x64, Visual C++ Build Tools, dan Windows SDK. Buka PowerShell di folder proyek setelah mengunduh atau mengkloning repositori ini.
+Installer belum ditandatangani secara digital. Lihat [catatan rilis](https://github.com/adewanggar/luma-island/releases/latest) untuk memeriksa SHA-256 berkas yang kamu unduh.
+
+<details>
+<summary>Membuat versi portabel atau installer dari kode sumber</summary>
+
+Siapkan Rust stable dengan target MSVC x64, Visual C++ Build Tools, dan Windows SDK. Buka PowerShell di folder proyek setelah mengunduh atau mengkloning repositori ini.
 
 ```powershell
 .\build.ps1
 .\dist\Luma\Luma.exe
 ```
-
-<details>
-<summary>Membuat installer sendiri</summary>
 
 Pasang Inno Setup 6 dan pastikan `ISCC.exe` tersedia di `PATH`. Jalankan perintah berikut untuk menghasilkan `dist\LumaSetup.exe`.
 
@@ -47,8 +57,6 @@ Pasang Inno Setup 6 dan pastikan `ISCC.exe` tersedia di `PATH`. Jalankan perinta
 Berkas di `dist` dibuat saat proses build dan tidak disertakan dalam unduhan kode sumber. Lihat [panduan build dan pengujian](PANDUAN.md#build-dan-pengujian) untuk detailnya.
 
 </details>
-
-Setelah Luma terbuka, arahkan kursor ke garis bawah panel untuk melihat deretan ikon. Pilih halaman yang ingin kamu pakai lewat **Settings → Features**, lalu klik **Save**.
 
 ## Lirik YouTube
 

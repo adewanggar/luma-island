@@ -922,22 +922,27 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
         0,
         Action::CalendarMonth(1),
     );
+    let pitch = if grid.iter().skip(35).any(Option::is_some) {
+        13.0
+    } else {
+        15.5
+    };
     for (i, name) in ["M", "T", "W", "T", "F", "S", "S"].iter().enumerate() {
-        r.centered_text(name, 48.0 + i as f32 * 26.0, 151.0, 22.0, 8.0, false, DIM);
+        r.centered_text(name, 48.0 + i as f32 * 26.0, 147.0, 22.0, 9.0, false, DIM);
     }
     for (i, date) in grid.into_iter().enumerate() {
         if let Some(date) = date {
             let x = 48.0 + (i % 7) as f32 * 26.0;
-            let y = 166.0 + (i / 7) as f32 * 12.0;
+            let y = 161.0 + (i / 7) as f32 * pitch;
             if date == day {
-                r.round_rect(x - 10.0, y - 1.0, 20.0, 16.0, 8.0, 0xff254d43, None);
+                r.round_rect(x - 10.0, y, 20.0, pitch, 6.0, 0xff254d43, None);
             }
             r.centered_text(
                 &date.day().to_string(),
                 x,
                 y,
                 22.0,
-                9.0,
+                10.0,
                 date == Local::now().date_naive(),
                 if date == day { MINT } else { WHITE },
             );
@@ -945,7 +950,7 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
                 x: r.ox + x - 12.0,
                 y: y - 1.0,
                 w: 24.0,
-                h: 12.0,
+                h: pitch,
                 action: Action::CalendarDay(i),
             });
         }
@@ -953,7 +958,7 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
     r.line(239.0, 38.0, 239.0, 231.0, 0xff22252b, 1.0);
     r.text(
         &if day == Local::now().date_naive() {
-            "Today".into()
+            day.format("Today, %d %b").to_string()
         } else {
             day.format("%a, %d %b").to_string()
         },
@@ -964,22 +969,27 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
         true,
         WHITE,
     );
-    ui::button(
-        a,
-        r,
-        "Today",
-        466.0,
-        34.0,
-        56.0,
-        23.0,
-        0,
-        Action::CalendarToday,
-    );
+    if day != Local::now().date_naive()
+        || month.month() != day.month()
+        || month.year() != day.year()
+    {
+        ui::button(
+            a,
+            r,
+            "Today",
+            466.0,
+            34.0,
+            56.0,
+            23.0,
+            0,
+            Action::CalendarToday,
+        );
+    }
     let items = a.overview.items(&a.state);
     a.overview.scroll = a.overview.scroll.min(items.len().saturating_sub(1));
     if items.is_empty() {
         r.text(
-            "No events for this day",
+            "No events scheduled",
             258.0,
             76.0,
             260.0,
@@ -988,7 +998,7 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
             WHITE,
         );
         r.text(
-            "Add an event, import .ics, or schedule a task.",
+            "Tasks with reminders appear here.",
             258.0,
             104.0,
             264.0,

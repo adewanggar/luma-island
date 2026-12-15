@@ -1253,17 +1253,9 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
                 .collect()
         };
         if items.is_empty() {
+            r.text("No widgets installed", 38., 94., 470., 17., true, WHITE);
             r.text(
-                "A little space for your favourite tools.",
-                38.,
-                94.,
-                470.,
-                17.,
-                true,
-                WHITE,
-            );
-            r.text(
-                "Browse the Marketplace or import a community widget.",
+                "Choose a widget in Marketplace, import a file or create your own.",
                 38.,
                 125.,
                 470.,
@@ -1339,19 +1331,21 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
         button(a, r, "Import widget", 35., 217., 116., Control::Import);
         button(a, r, "Create a widget", 159., 217., 124., Control::Create);
         let count = items.len();
-        r.text(
-            &format!(
-                "{}–{} of {count}",
-                if count == 0 { 0 } else { a.widgets.scroll + 1 },
-                (a.widgets.scroll + ROWS).min(count)
-            ),
-            386.,
-            224.,
-            125.,
-            9.,
-            false,
-            DIM,
-        );
+        if count > 0 {
+            r.text(
+                &format!(
+                    "{}–{} of {count}",
+                    a.widgets.scroll + 1,
+                    (a.widgets.scroll + ROWS).min(count)
+                ),
+                386.,
+                224.,
+                125.,
+                9.,
+                false,
+                DIM,
+            );
+        }
     }
     r.text(&a.widgets.status, 36., 246., 478., 8.5, false, DIM);
 }

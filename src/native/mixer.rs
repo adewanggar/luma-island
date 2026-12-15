@@ -514,6 +514,7 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
             DIM,
         );
     }
+    r.mixer_icons(&rows);
     for (slot, (index, row)) in rows
         .iter()
         .enumerate()
@@ -522,14 +523,16 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
         .enumerate()
     {
         let y = 56. + slot as f32 * 40.;
-        r.round_rect(36., y + 1., 24., 24., 7., 0xff24252a, None);
-        let initial: String = row
-            .name
-            .chars()
-            .take(1)
-            .flat_map(char::to_uppercase)
-            .collect();
-        r.centered_text(&initial, 48., y + 5., 22., 11., true, MINT);
+        if !r.app_icon(&row.id, 36., y + 1.) {
+            r.round_rect(36., y + 1., 24., 24., 7., 0xff24252a, None);
+            let initial: String = row
+                .name
+                .chars()
+                .take(1)
+                .flat_map(char::to_uppercase)
+                .collect();
+            r.centered_text(&initial, 48., y + 5., 22., 11., true, MINT);
+        }
         r.text(&row.name, 70., y, 132., 12., true, WHITE);
         let detail = if row.muted {
             "Muted".into()
@@ -546,7 +549,7 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
                 }
             )
         };
-        r.text(&detail, 70., y + 17., 132., 8.5, false, DIM);
+        r.text(&detail, 70., y + 16., 132., 10., false, DIM);
         let center = y + 15.;
         r.round_rect(SLIDER_X, center - 2., SLIDER_W, 4., 2., 0xff30343e, None);
         r.round_rect(
@@ -666,7 +669,7 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
             }
         )
     };
-    r.text(&status, 36., 218., 418., 9., false, DIM);
+    r.text(&status, 36., 218., 418., 10., false, DIM);
     if a.transition.is_some() || a.open_anim.is_some() {
         a.hits.truncate(hits);
     }

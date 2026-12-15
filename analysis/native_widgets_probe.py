@@ -149,18 +149,18 @@ try:
         for b in value.encode():h=((h^b)*16777619)&0xffffffff
         return (h&0x3fffffff)|0x40000000
     board_page=page_id(board['id'])
-    time.sleep(.6);click(371,267)
+    time.sleep(.6);click(447,267)
     assert f'Action Dot({board_page}); page={board_page}' in (root/'error.log').read_text(encoding='utf-8')
-    results.append('PASS native layout builder adds/reorders components, previews and saves a real carousel page with its own dot')
+    results.append('PASS native layout builder adds/reorders components, previews and saves a real carousel page with its own dock icon')
     click(403,49);click(454,64);type_text('Renamed Board');click(500,253)
     wait(lambda:library()['installed'][1]['manifest']['name']=='Renamed Board')
     assert library()['installed'][1]['manifest']['version']=='1.0.1' and page_id(library()['installed'][1]['manifest']['id'])==board_page
-    time.sleep(.6);click(371,267)
+    time.sleep(.6);click(447,267)
     results.append('PASS editing a widget page preserves its identity and increments the exported package version')
     u.PostMessageW(h,0x10,0,0);assert p.wait(timeout=8)==0
     p=subprocess.Popen([str(app)],env=env);wait(lambda:windows('Luma'));h=windows('Luma')[0];hover()
     for _ in range(12):send(0x100,0x27);time.sleep(.43)
-    click(371,267)
+    click(447,267)
     assert (root/'error.log').read_text(encoding='utf-8').count(f'Action Dot({board_page}); page={board_page}')>=3
     assert library()['installed'][1]['manifest']['layout']['elements'][4]['type']=='divider'
     results.append('PASS custom layout and its dedicated navigation page survive process restart')

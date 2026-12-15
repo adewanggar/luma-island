@@ -33,6 +33,8 @@ extern "system" {
         image: *mut Gp,
     ) -> i32;
     fn GdipCreateBitmapFromStream(stream: *mut c_void, image: *mut Gp) -> i32;
+    fn GdipCreateBitmapFromHICON(icon: HICON, image: *mut Gp) -> i32;
+    fn GdipBitmapGetPixel(bitmap: Gp, x: i32, y: i32, color: *mut u32) -> i32;
     fn GdipGetImageWidth(image: Gp, width: *mut u32) -> i32;
     fn GdipGetImageHeight(image: Gp, height: *mut u32) -> i32;
     fn GdipGetImageGraphicsContext(image: Gp, g: *mut Gp) -> i32;
@@ -96,6 +98,39 @@ extern "system" {
         fitted: *mut i32,
         lines: *mut i32,
     ) -> i32;
+    fn GdipCreateImageAttributes(attr: *mut Gp) -> i32;
+    fn GdipDisposeImageAttributes(attr: Gp) -> i32;
+    fn GdipSetImageAttributesColorMatrix(
+        attr: Gp,
+        kind: i32,
+        on: i32,
+        matrix: *const f32,
+        gray: *const f32,
+        flags: i32,
+    ) -> i32;
+    fn GdipDrawImageRectRectI(
+        g: Gp,
+        image: Gp,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        sx: i32,
+        sy: i32,
+        sw: i32,
+        sh: i32,
+        unit: i32,
+        attr: Gp,
+        callback: Gp,
+        data: Gp,
+    ) -> i32;
+    fn GdipCreatePathGradientFromPath(path: Gp, brush: *mut Gp) -> i32;
+    fn GdipSetPathGradientCenterColor(brush: Gp, color: u32) -> i32;
+    fn GdipSetPathGradientSurroundColorsWithCount(
+        brush: Gp,
+        colors: *const u32,
+        count: *mut i32,
+    ) -> i32;
     fn GdipDrawImageRectI(g: Gp, image: Gp, x: i32, y: i32, w: i32, h: i32) -> i32;
     fn GdipSaveGraphics(g: Gp, state: *mut u32) -> i32;
     fn GdipRestoreGraphics(g: Gp, state: u32) -> i32;
@@ -115,12 +150,14 @@ extern "system" {
 }
 
 pub const WHITE: u32 = 0xffffffff;
-pub const DIM: u32 = 0xff85858e;
+pub const DIM: u32 = 0xffa0a0aa;
 pub const MINT: u32 = 0xff7debd5;
 pub const BLUE: u32 = 0xff69caff;
 pub const RED: u32 = 0xffff5265;
 pub struct Renderer {
     pub accent: u32,
+    pub album_color: Option<u32>,
+    mixer_keys: std::collections::HashSet<String>,
     pub theme_enabled: bool,
     pub width: i32,
     pub height: i32,
@@ -132,6 +169,7 @@ pub struct Renderer {
     bitmap: Gp,
     g: Gp,
     token: usize,
+    measured_title: Option<(String, f32, f32)>,
     fonts: HashMap<(i32, bool), Gp>,
     family: Gp,
     format: Gp,
@@ -190,6 +228,8 @@ impl Renderer {
         GdipSetStringFormatTrimming(format, 3);
         let mut out = Self {
             accent: crate::theme::DEFAULT,
+            album_color: None,
+            mixer_keys: Default::default(),
             theme_enabled: true,
             width,
             height,
@@ -201,6 +241,7 @@ impl Renderer {
             bitmap,
             g,
             token,
+            measured_title: None,
             fonts: HashMap::new(),
             family,
             format,
@@ -208,7 +249,6 @@ impl Renderer {
             ox: 0.0,
             oy: 0.0,
         };
-        out.load_image("brand", include_bytes!("../../assets/luma-icon.png"));
         out.load_image("artwork", include_bytes!("../../assets/luma-artwork.png"));
         Ok(out)
     }
@@ -265,11 +305,14 @@ impl Renderer {
         GdipDeleteBrush(b);
     }
     pub unsafe fn triangle(&self, points: [(f32, f32); 3], color: u32) {
+        self.polygon(&points, color);
+    }
+    pub unsafe fn polygon(&self, points: &[(f32, f32)], color: u32) {
         let mut path = null_mut();
         GdipCreatePath(0, &mut path);
-        for i in 0..3 {
+        for i in 0..points.len() {
             let (x, y) = points[i];
-            let (next_x, next_y) = points[(i + 1) % 3];
+            let (next_x, next_y) = points[(i + 1) % points.len()];
             GdipAddPathLine(
                 path,
                 x + self.ox,
@@ -359,6 +402,9 @@ impl Renderer {
         color: u32,
         outline: Option<u32>,
     ) {
+        if color >> 24 == 0 && outline.is_none() {
+            return;
+        }
         let path = self.rounded_path(x + self.ox, y + self.oy, w, h, r);
         let b = self.brush(color);
         GdipFillPath(self.g, b, path);
@@ -373,7 +419,7 @@ impl Renderer {
     unsafe fn notch_path(&self, x: f32, w: f32, h: f32, r: f32) -> Gp {
         let mut p = null_mut();
         GdipCreatePath(0, &mut p);
-        let e = if h > 60.0 { 22.0 } else { 10.0 };
+        let e = 10. + 12. * crate::motion::glide((h - 30.) / 100.);
         GdipAddPathLine(p, x - e, 0.0, x + w + e, 0.0);
         GdipAddPathBezier(
             p,
@@ -420,6 +466,17 @@ impl Renderer {
         GdipFillPath(self.g, b, p);
         GdipDeleteBrush(b);
         GdipDeletePath(p);
+    }
+    // Media title measurement is stable between frames, including during scrolling.
+    pub unsafe fn title_width(&mut self, text: &str, size: f32) -> f32 {
+        if let Some((title, font, width)) = &self.measured_title {
+            if title == text && *font == size {
+                return *width;
+            }
+        }
+        let width = self.text_width(text, size, true);
+        self.measured_title = Some((text.to_owned(), size, width));
+        width
     }
     pub unsafe fn text_width(&mut self, text: &str, size: f32, bold: bool) -> f32 {
         if text.is_empty() {
@@ -483,6 +540,9 @@ impl Renderer {
         bold: bool,
         color: u32,
     ) {
+        if text.is_empty() || color >> 24 == 0 || w <= 0. {
+            return;
+        }
         let key = ((size * 10.0) as i32, bold);
         let font = *self.fonts.entry(key).or_insert_with(|| {
             let mut f = null_mut();
@@ -508,6 +568,69 @@ impl Renderer {
         );
         GdipDeleteBrush(b);
     }
+    pub fn has_album(&self) -> bool {
+        self.images.contains_key("album")
+    }
+    pub unsafe fn retain_cover(&mut self) {
+        self.remove_image("prior_cover");
+        if let Some(entry) = self.images.remove("album") {
+            self.images.insert("prior_cover".into(), entry);
+        }
+    }
+    pub unsafe fn cover_glow(&self, x: f32, y: f32, color: u32) {
+        let path = self.rounded_path(self.ox + x - 86., self.oy + y - 44., 172., 88., 44.);
+        let mut brush = null_mut();
+        if GdipCreatePathGradientFromPath(path, &mut brush) == 0 {
+            let edge = color & 0xffffff;
+            let mut count = 1;
+            GdipSetPathGradientCenterColor(brush, edge | 0x34000000);
+            GdipSetPathGradientSurroundColorsWithCount(brush, &edge, &mut count);
+            GdipFillPath(self.g, brush, path);
+            GdipDeleteBrush(brush);
+        }
+        GdipDeletePath(path);
+    }
+    pub unsafe fn blend_cover(&self, x: f32, y: f32, size: f32, alpha: f32) {
+        let Some(&(image, _)) = self.images.get("prior_cover") else {
+            return;
+        };
+        let mut attr = null_mut();
+        if GdipCreateImageAttributes(&mut attr) != 0 {
+            return;
+        }
+        let mut matrix = [0f32; 25];
+        for i in [0, 6, 12, 24] {
+            matrix[i] = 1.;
+        }
+        matrix[18] = alpha.clamp(0., 1.);
+        let (mut w, mut h) = (0, 0);
+        GdipGetImageWidth(image, &mut w);
+        GdipGetImageHeight(image, &mut h);
+        let state = self.save();
+        let path = self.rounded_path(x + self.ox, y + self.oy, size, size, 10.);
+        GdipSetClipPath(self.g, path, 1);
+        GdipDeletePath(path);
+        if GdipSetImageAttributesColorMatrix(attr, 1, 1, matrix.as_ptr(), null(), 0) == 0 {
+            GdipDrawImageRectRectI(
+                self.g,
+                image,
+                (x + self.ox) as i32,
+                (y + self.oy) as i32,
+                size as i32,
+                size as i32,
+                0,
+                0,
+                w as i32,
+                h as i32,
+                2,
+                attr,
+                null_mut(),
+                null_mut(),
+            );
+        }
+        self.restore(state);
+        GdipDisposeImageAttributes(attr);
+    }
     pub unsafe fn image(&self, key: &str, x: f32, y: f32, w: f32, h: f32, r: f32) {
         if let Some((image, _)) = self.images.get(key) {
             let state = self.save();
@@ -527,7 +650,85 @@ impl Renderer {
             self.restore(state);
         }
     }
+    // Cache successful and missing icons, and release them when a session leaves.
+    pub unsafe fn mixer_icons(&mut self, rows: &[crate::mixer::Row]) {
+        let expired: Vec<_> = self
+            .mixer_keys
+            .iter()
+            .filter(|id| !rows.iter().any(|row| row.id == **id))
+            .cloned()
+            .collect();
+        for id in expired {
+            self.remove_image(&id);
+            self.mixer_keys.remove(&id);
+        }
+    }
+    pub unsafe fn app_icon(&mut self, id: &str, x: f32, y: f32) -> bool {
+        let Some(path) = id.strip_prefix("app:") else {
+            return false;
+        };
+        if !self.mixer_keys.contains(id) {
+            self.mixer_keys.insert(id.into());
+            let mut icon = null_mut();
+            windows_sys::Win32::UI::Shell::ExtractIconExW(
+                crate::wide(path).as_ptr(),
+                0,
+                &mut icon,
+                null_mut(),
+                1,
+            );
+            if !icon.is_null() {
+                let mut image = null_mut();
+                let status = GdipCreateBitmapFromHICON(icon, &mut image);
+                DestroyIcon(icon);
+                if status == 0 && !image.is_null() {
+                    self.images.insert(id.into(), (image, null_mut()));
+                }
+            }
+        }
+        if !self.images.contains_key(id) {
+            return false;
+        }
+        self.image(id, x, y, 24., 24., 0.);
+        true
+    }
+    // Pick a saturated midtone once per cover. Lift dark channels for a black surface.
+    unsafe fn cover_color(image: Gp, width: u32, height: u32) -> Option<u32> {
+        let mut choice = None;
+        let mut score = 0;
+        for i in 0..6 {
+            for j in 0..6 {
+                let mut pixel = 0;
+                if GdipBitmapGetPixel(
+                    image,
+                    ((2 * i + 1) * width / 12) as i32,
+                    ((2 * j + 1) * height / 12) as i32,
+                    &mut pixel,
+                ) != 0
+                    || pixel >> 24 < 192
+                {
+                    continue;
+                }
+                let [_, r, g, b] = pixel.to_be_bytes();
+                let high = r.max(g).max(b);
+                let chroma = high - r.min(g).min(b);
+                if chroma < 32 {
+                    continue;
+                }
+                let rank = u16::from(chroma) * 2 + u16::from(high);
+                if rank > score {
+                    score = rank;
+                    let lift = |v: u8| 98 + (u16::from(v) * 157 / u16::from(high)) as u8;
+                    choice = Some(u32::from_be_bytes([255, lift(r), lift(g), lift(b)]));
+                }
+            }
+        }
+        choice
+    }
     pub unsafe fn remove_image(&mut self, key: &str) {
+        if key == "album" {
+            self.album_color = None;
+        }
         if let Some((image, stream)) = self.images.remove(key) {
             GdipDisposeImage(image);
             release(stream);
@@ -562,12 +763,18 @@ impl Renderer {
                 GdipDeleteGraphics(graphics);
                 GdipDisposeImage(image);
                 release(stream);
+                if key == "album" {
+                    self.album_color = Self::cover_color(small, w as u32, h as u32);
+                }
                 self.images.insert(key.into(), (small, null_mut()));
                 return;
             }
             if !small.is_null() {
                 GdipDisposeImage(small);
             }
+        }
+        if key == "album" {
+            self.album_color = Self::cover_color(image, width, height);
         }
         self.images.insert(key.into(), (image, stream));
     }

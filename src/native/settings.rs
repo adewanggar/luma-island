@@ -368,8 +368,11 @@ pub unsafe fn save(a: &mut App) {
         a.worker = None;
         a.media = MediaState::default();
         a.current_art = 0;
+        a.cover_change = None;
+        a.play_fade.finish(false);
         if let Some(r) = &mut a.renderer {
             r.remove_image("album");
+            r.remove_image("prior_cover");
         }
     }
     if !a.page_enabled(a.page) {

@@ -2,6 +2,7 @@ use crate::*;
 use std::cell::Cell;
 
 pub const FRAME: Duration = Duration::from_nanos(16_666_667);
+pub const SLIDE: Duration = Duration::from_millis(310);
 pub const LEAVE_DELAY: Duration = Duration::from_millis(90);
 
 pub struct HeaderPose {
@@ -46,17 +47,122 @@ pub struct ShapeMotion {
 }
 impl ShapeMotion {
     pub fn size(&self) -> (f32, f32) {
-        let p = bounce(self.start.elapsed().as_secs_f32() / self.duration.as_secs_f32());
+        let t = self.start.elapsed().as_secs_f32() / self.duration.as_secs_f32();
+        // A thin browser line must never shrink below its target or bounce back up.
+        let p = if self.closing || self.to.1 < self.from.1 {
+            glide(t)
+        } else {
+            bounce(t)
+        };
         (
             (self.from.0 + (self.to.0 - self.from.0) * p).max(8.0),
             (self.from.1 + (self.to.1 - self.from.1) * p).max(2.0),
         )
     }
 }
-// Ease out with a restrained 3.2% overshoot and a zero-velocity landing.
+// Zero velocity at both ends, with one small overshoot on expansion.
 pub fn bounce(t: f32) -> f32 {
-    let x = t.clamp(0.0, 1.0) - 1.0;
-    1.0 + 1.9 * x * x * x + 0.9 * x * x
+    let t = t.clamp(0., 1.);
+    1. - (1. - t).powi(3) * (1. + 3. * t - 8.6 * t * t)
+}
+
+// Start at rest, accelerate, then take slightly longer to settle.
+pub fn glide(t: f32) -> f32 {
+    let t = t.clamp(0., 1.);
+    (t * t * (6. - 8. * t + 3. * t * t)).clamp(0., 1.)
+}
+
+pub fn slide_progress(transition: &Transition) -> f32 {
+    glide(transition.start.elapsed().as_secs_f32() / SLIDE.as_secs_f32())
+}
+
+// Brighten controls gradually. Retarget from the current value on fast reversals.
+#[derive(Default)]
+pub struct Fade {
+    from: f32,
+    to: f32,
+    start: Option<Instant>,
+}
+impl Fade {
+    const LENGTH: Duration = Duration::from_millis(135);
+    pub fn value(&self) -> f32 {
+        self.start.map_or(self.to, |at| {
+            self.from
+                + (self.to - self.from)
+                    * glide(at.elapsed().as_secs_f32() / Self::LENGTH.as_secs_f32())
+        })
+    }
+    pub fn set(&mut self, on: bool) {
+        let target = if on { 1. } else { 0. };
+        if self.to != target {
+            self.from = self.value();
+            self.to = target;
+            self.start = Some(Instant::now());
+        }
+    }
+    pub fn finish(&mut self, on: bool) {
+        self.to = if on { 1. } else { 0. };
+        self.start = None;
+    }
+    pub fn moving(&self) -> bool {
+        self.start.is_some_and(|at| at.elapsed() < Self::LENGTH)
+    }
+}
+
+fn display_interval(hz: i32) -> Duration {
+    if !(48..=500).contains(&hz) {
+        return FRAME;
+    }
+    Duration::from_secs_f64(1. / hz.min(144) as f64)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PowerMode {
+    PluggedIn,
+    Battery,
+    Saver,
+}
+impl PowerMode {
+    pub fn detect(status: &SYSTEM_POWER_STATUS) -> Self {
+        if status.SystemStatusFlag == 1 {
+            Self::Saver
+        } else if status.ACLineStatus == 0 {
+            Self::Battery
+        } else {
+            Self::PluggedIn
+        }
+    }
+    pub fn economical(self) -> bool {
+        self != Self::PluggedIn
+    }
+    // Use integer screen-refresh divisors on battery to keep frame spacing even.
+    fn interval(self, display: Duration, interactive: bool) -> Duration {
+        if self == Self::PluggedIn {
+            return if interactive {
+                display
+            } else {
+                display.max(FRAME)
+            };
+        }
+        let limit = match (self, interactive) {
+            (Self::Battery, true) => 90,
+            (Self::Battery, false) => 36,
+            (_, true) => 60,
+            (_, false) => 24,
+        };
+        let hz = (1. / display.as_secs_f64()).round() as u32;
+        display * hz.div_ceil(limit)
+    }
+}
+
+unsafe fn primary_interval() -> Duration {
+    let dc = GetDC(null_mut());
+    if dc.is_null() {
+        return FRAME;
+    }
+    let hz = GetDeviceCaps(dc, VREFRESH as i32);
+    ReleaseDC(null_mut(), dc);
+    display_interval(hz)
 }
 
 #[derive(serde::Serialize)]
@@ -72,12 +178,14 @@ pub struct FrameClock {
     pub handle: HANDLE,
     active: Cell<bool>,
     next: Cell<Instant>,
+    interval: Cell<Duration>,
+    pub power: Cell<PowerMode>,
     origin: Instant,
     segment: Cell<u32>,
     trace: RefCell<Option<Vec<FrameSample>>>,
 }
 impl FrameClock {
-    pub unsafe fn new() -> Result<Self, String> {
+    pub unsafe fn new(power: PowerMode) -> Result<Self, String> {
         let handle = CreateWaitableTimerExW(null(), null(), 2, TIMER_ALL_ACCESS);
         if handle.is_null() {
             return Err(format!(
@@ -90,15 +198,21 @@ impl FrameClock {
             handle,
             active: Cell::new(false),
             next: Cell::new(now),
+            interval: Cell::new(primary_interval()),
+            power: Cell::new(power),
             origin: now,
             segment: Cell::new(0),
             trace: RefCell::new(std::env::var_os("LUMA_TRACE_FRAMES").map(|_| Vec::new())),
         })
     }
+    pub unsafe fn display_changed(&self) {
+        self.interval.set(primary_interval());
+    }
     pub unsafe fn start(&self) {
         if !self.active.replace(true) {
             self.segment.set(self.segment.get() + 1);
-            self.next.set(Instant::now() + FRAME);
+            self.next
+                .set(Instant::now() + self.power.get().interval(self.interval.get(), true));
             self.arm();
         }
     }
@@ -107,14 +221,17 @@ impl FrameClock {
         let due = -((delay.as_nanos().max(100) / 100) as i64);
         SetWaitableTimer(self.handle, &due, 0, None, null(), 0);
     }
-    pub unsafe fn reschedule(&self) {
+    pub unsafe fn reschedule(&self, interactive: bool) {
         if !self.active.get() {
             return;
         }
         let now = Instant::now();
-        let mut next = self.next.get() + FRAME;
-        while next <= now {
-            next += FRAME;
+        let interval = self.power.get().interval(self.interval.get(), interactive);
+        let mut next = self.next.get() + interval;
+        if next <= now {
+            // Drop missed frames without iterating through time spent asleep.
+            let late = now.duration_since(next).as_nanos() % interval.as_nanos();
+            next = now + interval - Duration::from_nanos(late as u64);
         }
         self.next.set(next);
         self.arm();
@@ -167,6 +284,42 @@ mod tests {
         assert!(peak > 1.02 && peak < 1.04);
     }
     #[test]
+    fn refresh_rate_is_bounded_and_invalid_modes_fall_back() {
+        assert_eq!(display_interval(0), FRAME);
+        assert_eq!(display_interval(1), FRAME);
+        assert_eq!(display_interval(240), display_interval(144));
+        assert!(display_interval(144) < Duration::from_millis(7));
+        assert!(display_interval(90) < FRAME);
+    }
+    #[test]
+    fn battery_pacing_uses_display_divisors_and_respects_saver() {
+        let display = display_interval(144);
+        assert_eq!(PowerMode::PluggedIn.interval(display, true), display);
+        assert_eq!(PowerMode::Battery.interval(display, true), display * 2);
+        assert_eq!(PowerMode::Battery.interval(display, false), display * 4);
+        assert_eq!(PowerMode::Saver.interval(display, true), display * 3);
+        assert_eq!(PowerMode::Saver.interval(display, false), display * 6);
+        assert_eq!(PowerMode::Battery.interval(FRAME, true), FRAME);
+        assert_eq!(PowerMode::Battery.interval(FRAME, false), FRAME * 2);
+        let mut status = unsafe { std::mem::zeroed::<SYSTEM_POWER_STATUS>() };
+        assert_eq!(PowerMode::detect(&status), PowerMode::Battery);
+        status.ACLineStatus = 1;
+        assert_eq!(PowerMode::detect(&status), PowerMode::PluggedIn);
+        status.SystemStatusFlag = 1;
+        assert_eq!(PowerMode::detect(&status), PowerMode::Saver);
+    }
+    #[test]
+    fn slide_and_collapse_start_and_finish_at_rest() {
+        assert!(glide(0.001) < 0.00001 && bounce(0.001) < 0.00002);
+        let mut last = 0.;
+        for step in 0..=1000 {
+            let v = glide(step as f32 / 1000.);
+            assert!(v + 0.000001 >= last && v <= 1.000001);
+            last = v;
+        }
+        assert_eq!(glide(1.), 1.);
+    }
+    #[test]
     fn sixty_hertz_and_quick_leave() {
         assert!((FRAME.as_secs_f64() * 60.0 - 1.0).abs() < 0.00001);
         assert!(LEAVE_DELAY < Duration::from_millis(100));
@@ -181,7 +334,7 @@ mod tests {
                 to: (112.0, 5.0),
                 closing: true,
             };
-            assert!(motion.size().1 >= 2.0);
+            assert!(motion.size().1 >= 4.999);
         }
     }
     #[test]

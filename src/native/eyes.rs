@@ -7,6 +7,7 @@ pub struct Eyes {
     pub start: Option<Instant>,
     pub due: Instant,
     cycle: u32,
+    pub sleepy: bool,
 }
 impl Default for Eyes {
     fn default() -> Self {
@@ -14,6 +15,7 @@ impl Default for Eyes {
             start: None,
             due: Instant::now() + Duration::from_secs(20),
             cycle: 0,
+            sleepy: false,
         }
     }
 }
@@ -21,12 +23,14 @@ impl Eyes {
     pub fn update(&mut self, eligible: bool, now: Instant) -> bool {
         if !eligible {
             self.start = None;
+            self.sleepy = false;
             self.due = now + Duration::from_secs(20);
             return false;
         }
         if let Some(start) = self.start {
             if now.saturating_duration_since(start).as_secs_f32() >= LENGTH {
                 self.start = None;
+                self.sleepy = false;
                 self.cycle = self.cycle.wrapping_add(1);
                 self.due = now + Duration::from_secs(22 + (self.cycle as u64 * 7 % 15));
                 return false;
@@ -37,7 +41,17 @@ impl Eyes {
         self.start.is_some()
     }
     pub fn pose(&self) -> Option<Pose> {
-        self.start.map(|s| pose(s.elapsed().as_secs_f32()))
+        self.start.map(|s| {
+            let t = s.elapsed().as_secs_f32();
+            let mut p = pose(t);
+            if self.sleepy {
+                let droop = smooth((t - 0.55) / 1.3) * smooth((LENGTH - t - 0.5) / 0.7);
+                p.x *= 1. - droop;
+                p.eyes_y += droop * (2.4 + 1.2 * (t * 2.2).sin());
+                p.height = p.height.min(15. - 13. * droop);
+            }
+            p
+        })
     }
 }
 pub struct Pose {

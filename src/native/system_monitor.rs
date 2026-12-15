@@ -52,6 +52,7 @@ impl Default for Snapshot {
 }
 pub enum Command {
     Visible(bool),
+    Economy(bool),
     Enable(bool),
     Stop,
 }
@@ -70,6 +71,7 @@ impl Worker {
             .spawn(move || {
                 let mut sampler = Sampler::new();
                 let mut visible = false;
+                let mut economy = false;
                 let mut enabled = true;
                 loop {
                     if enabled {
@@ -90,11 +92,12 @@ impl Worker {
                     } else if visible {
                         Duration::from_secs(1)
                     } else {
-                        Duration::from_secs(5)
+                        Duration::from_secs(if economy { 15 } else { 5 })
                     };
                     match commands.recv_timeout(wait) {
                         Ok(Command::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
                         Ok(Command::Visible(value)) => visible = value,
+                        Ok(Command::Economy(value)) => economy = value,
                         Ok(Command::Enable(value)) => {
                             enabled = value;
                             if !enabled {

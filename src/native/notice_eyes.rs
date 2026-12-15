@@ -8,6 +8,7 @@ pub const MOTION_SECONDS: f32 = 1.6;
 pub enum Face {
     Neutral,
     Welcome,
+    FocusComplete,
     VolumeUp(u8),
     VolumeDown(u8),
     Muted,
@@ -35,6 +36,7 @@ impl Face {
         match self {
             Self::Neutral => "neutral",
             Self::Welcome => "welcome",
+            Self::FocusComplete => "focus-complete",
             Self::VolumeUp(_) => "volume-up",
             Self::VolumeDown(_) => "volume-down",
             Self::Muted => "muted",
@@ -182,6 +184,18 @@ pub fn pose(face: Face, elapsed: f32, animated: bool) -> Pose {
     let mut close = 0.;
     match face {
         Face::Neutral => close = blink(t, &[0.6]),
+        Face::FocusComplete => {
+            // Open eyes curl into two arcs and settle after a smaller second hop.
+            let rise = ((t - 0.23) / 0.32).clamp(0., 1.);
+            p.smile = rise * rise * (3. - 2. * rise);
+            let hop = |start: f32, length: f32| {
+                (std::f32::consts::PI * ((t - start) / length).clamp(0., 1.))
+                    .sin()
+                    .powi(2)
+            };
+            p.y = 1.8 * hop(0.14, 0.24) - 5. * hop(0.38, 0.5) - 2. * hop(0.88, 0.44);
+            close = blink(t, &[0.3]);
+        }
         Face::Welcome => {
             p.smile = 0.9 + 0.1 * pulse;
             p.width = 11. + pulse;
@@ -383,6 +397,33 @@ pub unsafe fn ui_check(a: &mut crate::App, results: &mut Vec<String>) -> Result<
     results.push("PASS every normal/context notification renders matching native eyes; unknown notices keep neutral eyes instead of circle badges".into());
     a.peek = None;
     a.context.download = None;
+    let browser = a.browser_active;
+    let focus = std::mem::take(&mut a.focus);
+    a.browser_active = true;
+    for (mode, minutes) in [(1, 5), (2, 15)] {
+        a.focus.set_mode(mode);
+        a.focus_complete();
+        let p = a.peek.as_mut().unwrap();
+        assert_eq!(p.avatar, Face::FocusComplete);
+        assert!(p.subtitle.contains(&format!("{minutes} min")));
+        assert!(p.until - p.started >= Duration::from_secs(4));
+        p.started = Instant::now() - Duration::from_millis(630);
+        a.open_anim = None;
+        a.draw();
+        assert!(a.notice_animated() && a.frame_clock.active());
+        a.renderer.as_ref().unwrap().save_png(
+            &a.store
+                .root
+                .join(format!("screenshots/focus-rest-{minutes}.png")),
+        )?;
+        a.peek.as_mut().unwrap().started = Instant::now() - Duration::from_secs(2);
+        a.animation_tick();
+        assert!(!a.frame_clock.active());
+        a.peek = None;
+    }
+    a.focus = focus;
+    a.browser_active = browser;
+    results.push("PASS happy focus reminder shows 5 or 15 minutes, survives browser timeout and stops animating".into());
     a.show_peek_with_avatar("Volume", "50%", WHITE, false, Face::VolumeUp(50));
     let opening = a.open_anim.unwrap().start;
     a.show_peek_with_avatar("Volume", "54%", WHITE, false, Face::VolumeUp(54));
@@ -618,6 +659,7 @@ mod tests {
         for face in [
             Face::Neutral,
             Face::Welcome,
+            Face::FocusComplete,
             Face::VolumeUp(100),
             Face::VolumeDown(0),
             Face::Muted,
@@ -658,6 +700,10 @@ mod tests {
                 (still.x, still.y, still.width, still.height)
             );
         }
+        assert_eq!(pose(Face::FocusComplete, 0., true).smile, 0.);
+        assert!(pose(Face::FocusComplete, 0.63, true).y < -4.);
+        assert_eq!(pose(Face::FocusComplete, 2., true).smile, 1.);
+        assert_eq!(pose(Face::FocusComplete, 0., false).smile, 1.);
         assert_eq!(pose(Face::Copy, 20., true).look, Look::Checks);
         assert_eq!(pose(Face::Offline, 20., true).look, Look::Offline);
         assert!(pose(Face::Muted, 20., true).height < 4.);

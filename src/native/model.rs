@@ -235,14 +235,21 @@ impl FocusTimer {
         ["Focus time", "Short break", "Long break"][self.mode]
     }
     pub fn seconds(&self) -> u64 {
-        if self.running {
-            self.deadline
-                .saturating_duration_since(Instant::now())
-                .as_secs_f64()
-                .ceil() as u64
+        let remaining = if self.running {
+            self.deadline.saturating_duration_since(Instant::now())
         } else {
-            self.remaining.as_secs()
-        }
+            self.remaining
+        };
+        remaining.as_secs() + u64::from(remaining.subsec_nanos() != 0)
+    }
+    pub fn cycle(&self) -> u32 {
+        // A break belongs to the session that just finished.
+        let index = if self.mode == 0 {
+            self.sessions
+        } else {
+            self.sessions.saturating_sub(1)
+        };
+        index % 4 + 1
     }
     pub fn set_mode(&mut self, mode: usize) {
         self.mode = mode.min(2);
@@ -333,6 +340,24 @@ mod tests {
         t.toggle();
         assert!(!t.running);
         assert!(t.seconds() >= 1499);
+        t.remaining = Duration::from_millis(750);
+        assert_eq!(t.seconds(), 1);
+    }
+    #[test]
+    fn break_keeps_completed_cycle() {
+        let mut t = FocusTimer::default();
+        t.set_mode(1);
+        assert_eq!(t.cycle(), 1);
+        for session in 1..=4 {
+            t.set_mode(0);
+            assert_eq!(t.cycle(), session);
+            t.running = true;
+            t.deadline = Instant::now();
+            assert!(t.tick());
+            assert_eq!(t.cycle(), session);
+        }
+        t.set_mode(0);
+        assert_eq!(t.cycle(), 1);
     }
     #[test]
     fn four_sessions() {

@@ -37,6 +37,48 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
     water::close(a);
     a.closing = None;
     if workflow {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let renderer = a.renderer.as_mut().unwrap();
+        assert!(renderer.app_icon(&format!("app:{}", exe.display()), 0., 0.));
+        renderer.mixer_icons(&[]);
+        renderer.load_image("album", include_bytes!("../../assets/luma-artwork.png"));
+        assert!(renderer.album_color.is_some());
+        renderer.remove_image("album");
+        assert!(renderer.album_color.is_none());
+        results.push("PASS Windows executable icon and album accent loading".into());
+        a.arrow_fade.finish(true);
+        a.dot_fade.finish(true);
+        a.nav_footer = true;
+        a.nav_edge = 1;
+        a.draw();
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join("screenshots/navigation.png"))?;
+        assert!(a.hits.iter().any(|h| h.action == Action::Page(1)));
+        assert!(a.hits.iter().any(|h| h.action == Action::Dot(0)));
+        results.push("PASS edge and footer navigation preserve page targets".into());
+        a.arrow_fade.finish(false);
+        a.dot_fade.finish(false);
+        a.nav_footer = false;
+        a.nav_edge = 0;
+        let saved_state = a.state.clone();
+        a.state.water_reminders = false;
+        a.state.water.clear();
+        a.state.goal_ml = 2000;
+        a.state.bottle_ml = 500;
+        a.state.drink();
+        a.state.drink();
+        for (hourly, name) in [(false, "water-half"), (true, "water-hourly")] {
+            a.water_view = hourly;
+            a.draw();
+            a.renderer
+                .as_ref()
+                .unwrap()
+                .save_png(&root.join(format!("screenshots/{name}.png")))?;
+        }
+        a.water_view = false;
+        a.state = saved_state;
         overview_check(a, &mut results)?;
         mixer_check(a, &mut results)?;
         widgets::ui_check(a, &mut results)?;
@@ -85,16 +127,110 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
         assert!(a.hover_buttons.is_empty() && !a.frame_clock.active());
         results.push("PASS subtle button hover zoom eases in/out and stops its frame timer".into());
         let previous_media = a.media.clone();
+        a.media = media::MediaState::default();
+        a.draw();
+        assert!(!a.hits.iter().any(|h| h.action == Action::Seek));
+        a.media.available = true;
+        let old_art = a.current_art;
+        a.current_art = 1;
+        a.renderer
+            .as_mut()
+            .unwrap()
+            .load_image("album", include_bytes!("../../assets/luma-artwork.png"));
+        a.media.title = "After the Rain".into();
+        a.media.artist = "Luma Sessions".into();
+        a.media.duration = 210_000;
+        a.media.position = 87_000;
         a.media.playing = true;
         for (name, seconds) in [("music-bars-a", 0.2), ("music-bars-b", 0.47)] {
             a.visualizer_started = Instant::now() - Duration::from_secs_f64(seconds);
             a.draw();
             assert!(a.visualizer_visible() && a.frame_clock.active());
+            assert!(a.hits.iter().any(|h| h.action == Action::Seek));
             a.renderer
                 .as_ref()
                 .unwrap()
                 .save_png(&root.join(format!("screenshots/{name}.png")))?;
         }
+        a.nav_footer = true;
+        a.dot_fade.finish(true);
+        a.set_button_hover(Some(Action::Dot(8)));
+        a.hover_buttons[0].3 = Instant::now() - Duration::from_millis(160);
+        a.draw();
+        assert_eq!(a.hit(392., 167.), Some(Action::Dot(8)));
+        assert_eq!(a.hit(321., 128.), Some(Action::MediaPlay));
+        assert!(dock::gaze(a, &a.active_pages()) > 0.);
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join("screenshots/music-dock.png"))?;
+        a.nav_footer = false;
+        a.dot_fade.finish(false);
+        a.set_button_hover(None);
+        a.hover_buttons.clear();
+        results
+            .push("PASS dock magnification, gaze and player targets occupy separate rows".into());
+        a.media.title = "After the Rain · Live at the Riverside Studio".into();
+        a.track_since = Instant::now() - Duration::from_secs(4);
+        a.draw();
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join("screenshots/music-title.png"))?;
+        a.lyrics = true;
+        a.media.lyrics_synced = true;
+        a.media.lyrics = [
+            "Listen to the rain",
+            "It sings against the glass",
+            "Morning finds the rooftops",
+            "A little light at last",
+            "The city starts to stir",
+        ]
+        .iter()
+        .enumerate()
+        .map(|(i, line)| Lyric {
+            millis: i as u64 * 50_000,
+            text: line.to_string(),
+        })
+        .collect();
+        a.draw();
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join("screenshots/music-lyrics.png"))?;
+        assert!(a.hits.iter().any(|h| h.action == Action::Lyric(1)));
+        a.lyrics = false;
+        a.media.lyrics.clear();
+        a.media.title = "After the Rain".into();
+        let mut paused = a.media.clone();
+        paused.playing = false;
+        paused.artwork = Some(std::sync::Arc::new(
+            include_bytes!("../../assets/luma-icon.png").to_vec(),
+        ));
+        a.play_fade.finish(true);
+        a.update_player(&paused, 2);
+        a.media = paused;
+        assert!(a.play_fade.moving() && a.cover_change.is_some());
+        a.cover_change = Some(Instant::now() - Duration::from_millis(74));
+        a.draw();
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join("screenshots/music-fade.png"))?;
+        a.cover_change = Some(Instant::now() - ui::COVER_FADE);
+        a.play_fade.finish(false);
+        a.animation_tick();
+        a.animation_tick();
+        assert!(a.cover_change.is_none() && !a.frame_clock.active());
+        results.push(
+            "PASS cover transition, lyric targets and play morph settle after pausing".into(),
+        );
+        a.renderer
+            .as_mut()
+            .unwrap()
+            .load_image("album", include_bytes!("../../assets/luma-artwork.png"));
+        a.media.playing = true;
+        a.draw();
         a.animation_tick();
         assert!(a.frame_clock.active());
         a.media.playing = false;
@@ -126,6 +262,8 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
         a.animation_tick();
         assert!(!a.visualizer_visible() && !a.frame_clock.active());
         a.state.pages[0] = true;
+        a.current_art = old_art;
+        a.renderer.as_mut().unwrap().remove_image("album");
         a.media = previous_media;
         a.animation_tick();
         results.push("PASS collapsed music bars animate, resume after visibility changes and stop when minimal, hidden or disabled".into());
@@ -220,6 +358,16 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
                 .unwrap()
                 .save_png(&root.join(format!("screenshots/{name}.png")))?;
         }
+        a.eyes.sleepy = true;
+        a.eyes.start = Some(Instant::now() - Duration::from_millis(3000));
+        assert!(a.eyes.pose().unwrap().height < 2.5);
+        a.draw();
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join("screenshots/eyes-sleepy.png"))?;
+        a.eyes.sleepy = false;
+        results.push("PASS sleepy eyes settle during an idle cycle".into());
         a.eyes.start = Some(Instant::now() - Duration::from_millis(1900));
         a.draw();
         a.renderer
@@ -884,7 +1032,56 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
         a.page = 1;
         a.focus.toggle();
         assert!(a.focus.running);
+        a.expanded = false;
+        a.browser_active = true;
+        a.draw();
+        assert_eq!(a.closed_size(), (150., 30.));
+        assert!(a.focus_digits.is_some() && !a.eyes_eligible() && !a.reaction_visible());
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join("screenshots/focus-closed.png"))?;
+        a.focus_digits = Some(a.focus.seconds() + 1);
+        a.draw();
+        assert!(a.focus_roll.is_some() && a.frame_clock.active());
+        a.focus_roll = Some(Instant::now() - ui::DIGIT_ROLL);
+        a.animation_tick();
+        assert!(a.focus_roll.is_none() && !a.frame_clock.active());
+        results.push("PASS collapsed timer takes precedence in browser and releases the frame clock after a digit roll".into());
+        a.state.minimal = true;
+        a.draw();
+        assert_eq!((a.window_width, a.window_height), (112., 5.));
+        assert!(a.focus_digits.is_none());
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join("screenshots/focus-line.png"))?;
+        a.state.minimal = manual;
+        a.game_active = true;
+        assert!(a.compact());
+        a.game_active = false;
+        a.capture.preview_recording(83);
+        a.draw();
+        assert!(!a.focus_badge() && !a.compact());
+        a.capture.shutdown();
+        results.push(
+            "PASS minimal and game keep the thin timer, recording keeps its red indicator".into(),
+        );
         a.focus.toggle();
+        a.draw();
+        assert!(a.compact() && !a.focus_badge());
+        a.browser_active = false;
+        a.focus.set_mode(1);
+        a.focus.toggle();
+        a.draw();
+        assert!(a.focus_badge() && a.focus_digits.is_some());
+        a.renderer
+            .as_ref()
+            .unwrap()
+            .save_png(&root.join("screenshots/break-closed.png"))?;
+        a.focus.set_mode(0);
+        a.expanded = true;
+        a.draw();
         assert!(!a.focus.running);
         results.push("PASS focus start and pause".into());
         let before = a.state.water_today();

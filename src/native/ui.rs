@@ -1,8 +1,8 @@
 use crate::{graphics::*, *};
 use chrono::{Datelike, Timelike};
 pub const OPEN_HEIGHT: f32 = 164.0;
-pub const MUSIC_SEEK_X: f32 = 110.0;
-pub const MUSIC_SEEK_WIDTH: f32 = 266.0;
+pub const MUSIC_SEEK_X: f32 = 132.0;
+pub const MUSIC_SEEK_WIDTH: f32 = 244.0;
 pub const SHELF_VISIBLE: usize = 4;
 pub fn page_size(page: usize) -> (f32, f32) {
     if page >= PAGE_COUNT || page == 10 {
@@ -284,7 +284,7 @@ unsafe fn appearance_panel(a: &mut App, r: &mut Renderer, alpha: f32, interactiv
         );
     }
     r.centered_text(
-        "Looks around. Blinks. Feels like Luma.",
+        "Eye animation preview",
         136.0,
         205.0,
         220.0,
@@ -406,6 +406,7 @@ unsafe fn settings_panel(a: &mut App, r: &mut Renderer, width: f32) {
     let left = r.ox;
     r.ox += (width - settings::WIDTH) / 2.0;
     r.text("Settings", 24.0, 9.0, 140.0, 17.0, true, tint(WHITE));
+    r.line(24., 72., 576., 72., tint(0xff25252b), 1.);
     for (i, label) in settings::TABS.iter().enumerate() {
         let x = 24.0 + i as f32 * 110.4;
         r.centered_text(
@@ -418,7 +419,7 @@ unsafe fn settings_panel(a: &mut App, r: &mut Renderer, width: f32) {
             tint(if tab == i { WHITE } else { DIM }),
         );
         if tab == i {
-            r.round_rect(x + 29.2, 71.0, 52.0, 2.0, 1.0, tint(MINT), None);
+            r.round_rect(x + 18.2, 71.0, 74.0, 2.0, 1.0, tint(MINT), None);
         }
         if interactive {
             a.hits.push(Hit {
@@ -431,13 +432,13 @@ unsafe fn settings_panel(a: &mut App, r: &mut Renderer, width: f32) {
         }
     }
     let hint = match tab {
-        0 => "Make Luma feel at home on your desktop.",
+        0 => "Startup, notifications and notch behavior",
         1 => "Choose what appears in your notch. Your data stays saved.",
-        2 => "Let Luma respond to what you are doing.",
-        4 => "A little more you. Pick an accent, or enter your own.",
+        2 => "Choose when to show previews and expressions.",
+        4 => "Select an accent or enter a six-digit hex color.",
         _ => {
             if clipboard_on {
-                "Your clipboard, ready when you need it."
+                "Set how long copied items stay in history."
             } else {
                 "Clipboard is disabled in Features. Enable it to collect history."
             }
@@ -659,14 +660,31 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
     a.window_width = w;
     a.window_height = h;
     let left = (640.0 - w) / 2.0;
+    // The extra row lives outside the content area so it never obscures controls.
+    let dock = if a.expanded
+        && !a.session_locked
+        && a.settings.is_none()
+        && a.launcher.is_none()
+        && !a.lyrics
+        && a.water_editor.is_none()
+        && !a.overview.editing()
+        && !a.widgets.editing()
+        && (a.nav_footer || a.dot_fade.moving())
+        && a.active_pages().len() > 1
+    {
+        a.dot_fade.value()
+    } else {
+        0.
+    };
+    let panel_h = h + 21. * dock;
     r.notch(
         left,
         w,
-        h,
+        panel_h,
         h.min(28.0) / 2.0 + ((h - 60.0) / 104.0).clamp(0.0, 1.0) * 18.0,
     );
     let clip = r.save();
-    r.clip(left, 0.0, w, h);
+    r.clip(left, 0.0, w, panel_h);
     r.ox = left;
     if a.session_locked {
         if a.reactions_enabled() {
@@ -839,6 +857,17 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
         r.restore(clip);
         return;
     }
+    if a.focus_badge()
+        || (a.focus_active()
+            && a.peek.is_none()
+            && !a.capture.recording()
+            && a.open_anim.is_some()
+            && w < 200.)
+    {
+        focus_badge(a, r, w, h);
+        r.restore(clip);
+        return;
+    }
     if !a.expanded || a.open_anim.is_some_and(|m| m.closing && w < 200.0) {
         if let Some(pose) = a.reactions.pose().filter(|_| a.reaction_visible()) {
             r.oy = -30.0 * pose.roll;
@@ -878,12 +907,22 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
                 );
             }
         }
-        shared_header(a, r, w);
+        if r.oy > -29. {
+            shared_header(a, r, w);
+        }
         if let Some(pose) = eyes {
-            r.oy = pose.eyes_y;
+            let mut cursor = POINT { x: 0, y: 0 };
+            let (dx, dy) = if !a.preview && !a.synthetic_input && GetCursorPos(&mut cursor) != 0 {
+                let px = (cursor.x - a.left) as f32 / a.scale - 320.;
+                let py = cursor.y as f32 / a.scale - 15.;
+                ((px / 100.).clamp(-6., 6.), (py / 260.).clamp(-2., 2.))
+            } else {
+                (0., 0.)
+            };
+            r.oy = pose.eyes_y + dy;
             for offset in [-14.0, 14.0] {
                 r.ellipse(
-                    w / 2.0 + offset + pose.x - 5.0,
+                    w / 2.0 + offset + (pose.x + dx).clamp(-7., 7.) - 5.0,
                     h / 2.0 - pose.height / 2.0,
                     10.0,
                     pose.height,
@@ -901,18 +940,11 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
         r.restore(clip);
         return;
     }
-    header(a, r);
+    let slide = a.transition.as_ref().map_or(1., motion::slide_progress);
     let pages = a.active_pages();
+    header(a, r, slide, &pages, dock);
     if pages.is_empty() {
-        r.centered_text(
-            "Make room for what you use",
-            210.0,
-            61.0,
-            340.0,
-            15.0,
-            true,
-            WHITE,
-        );
+        r.centered_text("No pages enabled", 210.0, 61.0, 340.0, 15.0, true, WHITE);
         r.centered_text(
             "Enable your features in Settings",
             210.0,
@@ -934,21 +966,37 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
             h - 44.0
         },
     );
+    // Follow the visible height so a reversed close never restarts the fade.
+    // Switching between two expanded page sizes keeps the content visible.
+    let reveal = motion::glide((h - 45.) / 108.);
+    r.oy = 6. * (1. - reveal);
     if pages.is_empty() {
     } else if let Some(t) = &a.transition {
-        let progress = easing(t.start.elapsed().as_secs_f32() / 0.34);
         let from = t.from;
         let direction = t.direction;
-        page(a, r, from, -direction * w.max(420.0) * progress, false);
-        page(
-            a,
-            r,
-            a.page,
-            direction * w.max(420.0) * (1.0 - progress),
-            true,
-        );
+        // A common moving seam keeps narrow and wide pages from overlapping.
+        let (out_w, in_w) = (page_size(from).0, page_size(a.page).0);
+        let distance = (out_w + in_w) * 0.5;
+        let seam = (w * 0.5 + direction * (out_w * 0.5 - distance * slide)).clamp(0., w);
+        let (x, span) = if direction > 0. {
+            (seam, w - seam)
+        } else {
+            (0., seam)
+        };
+        if slide < 1. {
+            page(a, r, from, -direction * distance * slide, false);
+            r.rect(0., 30. - r.oy, w, h, ((slide * 212.) as u32) << 24);
+        }
+        page(a, r, a.page, direction * distance * (1. - slide), true);
+        if span > 0. {
+            r.rect(x, 30. - r.oy, span, h, (((1. - slide) * 165.) as u32) << 24);
+        }
     } else {
         page(a, r, a.page, 0.0, true);
+    }
+    r.oy = 0.;
+    if reveal < 1. {
+        r.rect(0., 30., w, h, (((1. - reveal) * 255.) as u32) << 24);
     }
     r.restore(page_clip);
     r.ox = left;
@@ -958,90 +1006,39 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
         return;
     }
     if pages.len() > 1 {
-        button(
-            a,
-            r,
-            "",
-            14.0,
-            66.0,
-            16.0,
-            16.0,
-            0xff30343e,
-            Action::Page(-1),
-        );
-        let zoom = a.button_zoom(Action::Page(-1));
-        r.line(
-            22.0 + 2.0 * zoom,
-            74.0 - 4.0 * zoom,
-            22.0 - 2.0 * zoom,
-            74.0,
-            WHITE,
-            1.5 * zoom,
-        );
-        r.line(
-            22.0 - 2.0 * zoom,
-            74.0,
-            22.0 + 2.0 * zoom,
-            74.0 + 4.0 * zoom,
-            WHITE,
-            1.5 * zoom,
-        );
-        button(
-            a,
-            r,
-            "",
-            w - 33.0,
-            66.0,
-            16.0,
-            16.0,
-            0xff30343e,
-            Action::Page(1),
-        );
-        let zoom = a.button_zoom(Action::Page(1));
-        r.line(
-            w - 25.0 - 2.0 * zoom,
-            74.0 - 4.0 * zoom,
-            w - 25.0 + 2.0 * zoom,
-            74.0,
-            WHITE,
-            1.5 * zoom,
-        );
-        r.line(
-            w - 25.0 + 2.0 * zoom,
-            74.0,
-            w - 25.0 - 2.0 * zoom,
-            74.0 + 4.0 * zoom,
-            WHITE,
-            1.5 * zoom,
-        );
+        for (cx, dir) in [(22., -1), (w - 25., 1)] {
+            let action = Action::Page(dir);
+            a.hits.push(Hit {
+                x: left + cx - 9.,
+                y: 60.,
+                w: 18.,
+                h: 28.,
+                action,
+            });
+            let fade = a.arrow_fade.value();
+            if fade > 0. {
+                let cx = cx - dir as f32 * 3. * (1. - fade);
+                let z = a.button_zoom(action);
+                let dx = dir as f32 * 2.5 * z;
+                for dy in [-4.5, 4.5] {
+                    r.line(
+                        cx - dx,
+                        74. + dy * z,
+                        cx + dx,
+                        74.,
+                        ((255. * fade) as u32) << 24
+                            | if a.hover_target == Some(action) {
+                                0xffffff
+                            } else {
+                                DIM & 0xffffff
+                            },
+                        1.6,
+                    );
+                }
+            }
+        }
     }
-    let selected = pages.iter().position(|p| *p == a.page).unwrap_or(0);
-    let first = selected
-        .saturating_sub(6)
-        .min(pages.len().saturating_sub(13));
-    let pages = &pages[first..(first + 13).min(pages.len())];
-    let total = 15.0 + pages.len().saturating_sub(1) as f32 * 8.5;
-    let mut x = (w - total) / 2.0;
-    for &i in pages {
-        let width = if a.page == i { 15.0 } else { 4.0 };
-        r.round_rect(
-            x,
-            h - 9.0,
-            width,
-            3.5,
-            1.75,
-            if a.page == i { MINT } else { 0xff686874 },
-            None,
-        );
-        a.hits.push(Hit {
-            x: left + x - 2.0,
-            y: h - 14.0,
-            w: width + 4.0,
-            h: 12.0,
-            action: Action::Dot(i),
-        });
-        x += width + 4.5;
-    }
+    dock::draw(a, r, &pages, w, h, dock, slide);
     button(
         a,
         r,
@@ -1075,17 +1072,17 @@ unsafe fn system_page(a: &mut App, r: &mut Renderer) {
         (2, "RAM", data.ram_percent, 0xffbaa9ff),
     ] {
         let x = 36.0 + col as f32 * 118.0;
-        r.text(label, x, 36.0, 110.0, 9.0, true, DIM);
+        r.text(label, x, 34.0, 110.0, 10.5, true, DIM);
         r.text(
             &system_monitor::percent(value),
             x,
-            49.0,
+            46.0,
             110.0,
-            22.0,
+            21.0,
             true,
             WHITE,
         );
-        r.line(x, 107.0, x + 108.0, 107.0, 0xff252b34, 1.0);
+        r.line(x, 111.0, x + 108.0, 111.0, 0xff252b34, 1.0);
         let mut previous = None;
         let count = data.history.len();
         for (i, sample) in data.history.iter().enumerate() {
@@ -1097,7 +1094,7 @@ unsafe fn system_page(a: &mut App, r: &mut Renderer) {
             if let Some(value) = value {
                 let px = x + 108.0 * (system_monitor::HISTORY.saturating_sub(count) + i) as f32
                     / (system_monitor::HISTORY - 1) as f32;
-                let py = 106.0 - value.clamp(0.0, 100.0) * 0.29;
+                let py = 110.0 - value.clamp(0.0, 100.0) * 0.36;
                 if let Some((last_x, last_y)) = previous {
                     r.line(last_x, last_y, px, py, color, 1.4);
                 }
@@ -1129,7 +1126,7 @@ unsafe fn system_page(a: &mut App, r: &mut Renderer) {
         .temperature_c
         .map(|t| format!("{t:.0}°C · {}", data.temperature_label))
         .unwrap_or_else(|| "Temperature — · Sensor unavailable".into());
-    r.text(&temp, 36.0, 134.0, 300.0, 8.5, false, DIM);
+    r.text(&temp, 36.0, 133.0, 300.0, 10.0, false, DIM);
     if data.gpu.is_none() {
         r.text(&data.gpu_status, 154.0, 76.0, 110.0, 7.5, false, DIM);
     }
@@ -1152,7 +1149,15 @@ pub(crate) unsafe fn button(
         w * zoom,
         h * zoom,
     );
-    r.round_rect(draw_x, draw_y, draw_w, draw_h, draw_h / 2.0, color, None);
+    r.round_rect(
+        draw_x,
+        draw_y,
+        draw_w,
+        draw_h,
+        if text.is_empty() { draw_h / 2.0 } else { 7.0 },
+        color,
+        None,
+    );
     if !text.is_empty() {
         r.centered_text(
             text,
@@ -1172,7 +1177,7 @@ pub(crate) unsafe fn button(
         action,
     });
 }
-unsafe fn header(a: &App, r: &mut Renderer) {
+unsafe fn header(a: &App, r: &mut Renderer, slide: f32, pages: &[usize], dock: f32) {
     let pose = motion::header_pose(a.window_width, a.compact(), a.lyrics);
     let clip = r.save();
     r.clip(
@@ -1181,25 +1186,206 @@ unsafe fn header(a: &App, r: &mut Renderer) {
         (pose.battery_x - 9.0 - r.ox - 14.0).clamp(0.0, 124.0),
         25.0,
     );
-    r.text("Luma", 18.0, 7.0, 70.0, 13.0, true, WHITE);
-    r.centered_text(
-        if a.active_pages().is_empty() {
-            "Home"
+    let mut x = 28.;
+    if a.state.mascot {
+        let mut p = reactions::pose(reactions::Mood::Happy, 0.);
+        if a.reactions_enabled() {
+            if a.page == 4 {
+                if let Some(start) = a.task_smile {
+                    p.smile = ((start.elapsed().as_secs_f32() / 0.75).min(1.)
+                        * std::f32::consts::PI)
+                        .sin();
+                }
+            } else if a.page == 3 {
+                if a.shelf_drag_active {
+                    p.height = 20.;
+                    p.y = 3.;
+                }
+                if let Some(ripple) = &a.shelf_ripple {
+                    p.smile = (1. - ripple.started.elapsed().as_secs_f32() * 1.8).max(0.);
+                }
+            } else if a.page == 0 && a.visualizer_visible() {
+                let beat = a.visualizer_started.elapsed().as_secs_f32() * 5.4;
+                p.y = beat.sin() * 2.5;
+                p.right_y = (beat * 0.5).sin() * 1.5;
+                p.height *= 1. - 0.15 * beat.sin().max(0.);
+                let elapsed = a.track_since.elapsed().as_secs_f32();
+                if elapsed < 1.2 {
+                    p.smile = (elapsed * std::f32::consts::PI / 1.2).sin().powi(2);
+                }
+            }
+            if dock > 0. {
+                p.x = dock::gaze(a, pages) * dock;
+                p.y += 4. * dock;
+            } else if a.nav_edge != 0 {
+                p.x = a.nav_edge as f32 * 3. * a.arrow_fade.value();
+            } else if let Some(t) = &a.transition {
+                p.x = t.direction * 16. * slide * (1. - slide);
+                p.height *= 1. - 0.72 * (1. - (slide - 0.45).abs() / 0.16).max(0.);
+            }
+        }
+        expression(r, p, 34., 18., 0.54, 1.);
+        x = 49.;
+    }
+    let width = (pose.battery_x - r.ox - x - 10.).clamp(1., 97.);
+    let title = if pages.is_empty() {
+        "Home"
+    } else {
+        a.page_name(a.page)
+    };
+    if let Some(Action::Dot(target)) = a
+        .hover_target
+        .filter(|_| dock > 0.5 && a.nav_footer && a.transition.is_none())
+    {
+        r.text(a.page_name(target), x, 7.5, width, 13., true, MINT);
+        r.restore(clip);
+        return;
+    }
+    if let Some(t) = &a.transition {
+        let fade = motion::glide((slide - 0.23) / 0.54);
+        if fade < 1. {
+            r.text(
+                a.page_name(t.from),
+                x,
+                7.5 - 11. * slide,
+                width,
+                13.,
+                true,
+                (((1. - fade) * 255.) as u32) << 24 | 0xffffff,
+            );
+        }
+        if fade > 0. {
+            r.text(
+                title,
+                x,
+                7.5 + 11. * (1. - slide),
+                width,
+                13.,
+                true,
+                ((fade * 255.) as u32) << 24 | 0xffffff,
+            );
+        }
+    } else {
+        r.text(title, x, 7.5, width, 13., true, WHITE);
+    }
+    r.restore(clip);
+}
+
+pub const DIGIT_ROLL: Duration = Duration::from_millis(170);
+
+fn focus_accent(a: &App) -> u32 {
+    if a.focus.mode == 0 {
+        0xffbaa9ff
+    } else {
+        MINT
+    }
+}
+
+unsafe fn focus_badge(a: &App, r: &mut Renderer, w: f32, h: f32) {
+    let seconds = a.focus_digits.unwrap_or_else(|| a.focus.seconds());
+    let remaining = seconds as f32 / a.focus.duration() as f32;
+    let color = focus_accent(a);
+    if a.compact() || h < 22. {
+        let width = (w - 12.).max(1.);
+        r.round_rect(6., h / 2. - 1., width, 2., 1., 0xff303038, None);
+        r.round_rect(
+            6.,
+            h / 2. - 1.,
+            (width * remaining).max(2.),
+            2.,
+            1.,
+            color,
+            None,
+        );
+        return;
+    }
+    let cx = w / 2.;
+    let cy = h / 2.;
+    let x = cx - 51.;
+    r.ring(x, cy, 8., remaining, color, 2., false);
+    r.line(x, cy, x, cy - 4., color, 1.35);
+    r.line(x, cy, x + 3., cy + 1.5, color, 1.35);
+    if let Some(mic) = a
+        .context
+        .microphone
+        .as_ref()
+        .filter(|_| a.state.context_feature(1))
+    {
+        let face = if mic.muted {
+            notice_eyes::Face::Muted
         } else {
-            a.page_name(a.page)
-        },
-        110.0,
-        11.0,
-        54.0,
-        8.5,
-        false,
-        MINT,
-    );
+            notice_eyes::Face::Listening
+        };
+        expression(
+            r,
+            notice_eyes::pose(face, notice_eyes::MOTION_SECONDS, false),
+            cx + 51.,
+            cy,
+            0.25,
+            1.,
+        );
+    } else {
+        for i in 1..=4 {
+            let height = if i == a.focus.cycle() { 10. } else { 4. };
+            r.round_rect(
+                cx + 35. + i as f32 * 6.,
+                cy - height / 2.,
+                3.5,
+                height,
+                1.75,
+                if i <= a.focus.cycle() {
+                    color
+                } else {
+                    0xff555560
+                },
+                None,
+            );
+        }
+    }
+    // Fixed advances keep the colon and unchanged digits stationary on a carry.
+    let current = format_time(seconds);
+    let previous = format_time(seconds + 1);
+    let progress = a.focus_roll.map_or(1., |start| {
+        easing((start.elapsed().as_secs_f32() / DIGIT_ROLL.as_secs_f32()).min(1.))
+    });
+    let clip = r.save();
+    r.clip(r.ox + cx - 31., cy - 10., 62., 20.);
+    for (i, offset) in [-19., -8., 0., 8., 19.].into_iter().enumerate() {
+        let digit = &current[i..i + 1];
+        let old = &previous[i..i + 1];
+        let y = cy - 13.;
+        if digit != old && progress < 1. {
+            r.centered_text(old, cx + offset, y - 20. * progress, 20., 17., true, WHITE);
+            r.centered_text(
+                digit,
+                cx + offset,
+                y + 20. * (1. - progress),
+                20.,
+                17.,
+                true,
+                WHITE,
+            );
+        } else {
+            r.centered_text(digit, cx + offset, y, 20., 17., true, WHITE);
+        }
+    }
     r.restore(clip);
 }
 
 unsafe fn shared_header(a: &App, r: &mut Renderer, width: f32) {
     if a.compact() && width < 125.0 {
+        return;
+    }
+    if !a.expanded
+        && (a.visualizer_visible()
+            || (a.eyes.start.is_some() && a.media.playing && a.state.pages[0]))
+        && a.media.available
+        && !a.media.title.is_empty()
+        && width >= 149.
+    {
+        artwork(a, r, 10., 5., 20.);
+        r.text(&a.media.title, 35., 6., 86., 11.5, true, WHITE);
+        music_bars(a, r, width - 26., 15., 1.8, 3.2);
         return;
     }
     let old = r.ox;
@@ -1244,7 +1430,12 @@ unsafe fn shared_header(a: &App, r: &mut Renderer, width: f32) {
     }
     let now = Local::now();
     let clock = now.format("%H:%M").to_string();
-    let clock_width = r.text_width(&clock, pose.font, true);
+    let clock_width =
+        if pose.progress > 0.03 || a.media.playing || a.overview.weather.forecast.is_some() {
+            r.text_width(&clock, pose.font, true)
+        } else {
+            0.
+        };
     if !a.expanded && a.state.pages[8] && !a.capture.recording() && pose.progress < 0.03 {
         if let Some(forecast) = a.overview.weather.forecast.as_ref() {
             let x = pose.clock_center_x - clock_width / 2.0 - 18.0;
@@ -1368,7 +1559,7 @@ unsafe fn page(a: &mut App, r: &mut Renderer, p: usize, offset: f32, interactive
 }
 unsafe fn artwork(a: &App, r: &Renderer, x: f32, y: f32, size: f32) {
     r.image(
-        if a.current_art != 0 {
+        if a.current_art != 0 && r.has_album() {
             "album"
         } else {
             "artwork"
@@ -1377,81 +1568,183 @@ unsafe fn artwork(a: &App, r: &Renderer, x: f32, y: f32, size: f32) {
         y,
         size,
         size,
-        10.0,
+        (size * 0.22).min(10.),
     );
+    if let Some(start) = a.cover_change {
+        let t = motion::glide(start.elapsed().as_secs_f32() / COVER_FADE.as_secs_f32());
+        if t < 1. {
+            r.blend_cover(x, y, size, 1. - t);
+        }
+    }
+}
+pub const COVER_FADE: Duration = Duration::from_millis(320);
+
+// Hold at either end. Ease the return so the title never jumps back mid-word.
+fn title_offset(elapsed: f32, overflow: f32) -> f32 {
+    if overflow <= 0. {
+        return 0.;
+    }
+    let travel = overflow / 26.;
+    let time = elapsed % (travel + 4.);
+    if time <= travel + 1.5 {
+        ((time - 1.5) * 26.).max(0.)
+    } else {
+        overflow * (1. - motion::glide(time - travel - 3.))
+    }
+}
+unsafe fn track_title(a: &App, r: &mut Renderer, x: f32, y: f32, width: f32, size: f32) {
+    let text = &a.media.title;
+    if !a.media.playing || !a.media.available {
+        r.text(text, x, y, width, size, true, WHITE);
+        return;
+    }
+    let span = r.title_width(text, size);
+    if span <= width {
+        r.text(text, x, y, width, size, true, WHITE);
+        return;
+    }
+    let offset = title_offset(a.track_since.elapsed().as_secs_f32(), span - width);
+    let clip = r.save();
+    r.clip(r.ox + x, r.oy + y, width, size * 1.65);
+    r.text(text, x - offset, y, span + 4., size, true, WHITE);
+    r.restore(clip);
+}
+
+unsafe fn transport_icon(a: &App, r: &Renderer, cx: f32, cy: f32, scale: f32) {
+    let t = if a.play_fade.moving() {
+        a.play_fade.value()
+    } else {
+        a.media.playing as u8 as f32
+    };
+    let point = |x: f32, y: f32, u: f32, v: f32| {
+        (
+            cx + scale * (x + (u - x) * t),
+            cy + scale * (y + (v - y) * t),
+        )
+    };
+    if t <= 0. {
+        r.triangle(
+            [
+                (cx - 3.5 * scale, cy - 6.5 * scale),
+                (cx + 7. * scale, cy),
+                (cx - 3.5 * scale, cy + 6.5 * scale),
+            ],
+            WHITE,
+        );
+    } else {
+        for (x, y, u, v, b) in [(-3.5, 6.5, 1.75, 3.25, -5.), (1.75, 3.25, 7., 0., 1.5)] {
+            r.polygon(
+                &[
+                    point(x, -y, b, -6.),
+                    point(u, -v, b + 3.5, -6.),
+                    point(u, v, b + 3.5, 6.),
+                    point(x, y, b, 6.),
+                ],
+                WHITE,
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod player_tests {
+    use super::*;
+    #[test]
+    fn title_scroll_is_bounded_and_rests_at_both_ends() {
+        assert_eq!(title_offset(2., -1.), 0.);
+        assert_eq!(title_offset(1., 52.), 0.);
+        assert_eq!(title_offset(2.5, 52.), 26.);
+        assert_eq!(title_offset(4., 52.), 52.);
+        assert_eq!(title_offset(6., 52.), 0.);
+        for i in 0..900 {
+            assert!((0.0..=52.0).contains(&title_offset(i as f32 / 100., 52.)));
+        }
+    }
 }
 unsafe fn music(a: &mut App, r: &mut Renderer) {
-    artwork(a, r, 36.0, 41.0, 58.0);
-    r.text(&a.media.title, 110.0, 39.0, 268.0, 15.0, true, WHITE);
-    r.text(&a.media.artist, 110.0, 63.0, 268.0, 10.5, false, DIM);
-    let position = a.media.position();
-    let f = if a.media.duration > 0 {
-        position as f32 / a.media.duration as f32
+    let color = if a.current_art != 0 {
+        r.album_color.unwrap_or(MINT)
     } else {
-        0.0
+        MINT
     };
-    r.round_rect(
-        MUSIC_SEEK_X,
-        90.0,
-        MUSIC_SEEK_WIDTH,
-        3.5,
-        1.75,
-        0xff292d35,
-        None,
-    );
-    if f > 0.0 {
+    if r.album_color.is_some() {
+        r.cover_glow(98., 76., color);
+    }
+    artwork(a, r, 36., 35., 80.);
+    let top = if a.media.duration > 0 { 36. } else { 49. };
+    track_title(a, r, MUSIC_SEEK_X, top, 248., 16.5);
+    let subtitle = if a.media.available {
+        &a.media.artist
+    } else {
+        "Start playback in an app or browser."
+    };
+    r.text(subtitle, MUSIC_SEEK_X, top + 25., 248., 11.5, false, DIM);
+    if a.media.duration > 0 {
+        let position = a.media.position();
+        let f = position as f32 / a.media.duration as f32;
         r.round_rect(
             MUSIC_SEEK_X,
             90.0,
-            MUSIC_SEEK_WIDTH * f,
+            MUSIC_SEEK_WIDTH,
             3.5,
             1.75,
-            MINT,
+            0xff292d35,
             None,
         );
+        if f > 0.0 {
+            r.round_rect(
+                MUSIC_SEEK_X,
+                90.0,
+                MUSIC_SEEK_WIDTH * f,
+                3.5,
+                1.75,
+                color,
+                None,
+            );
+        }
+        r.ellipse(
+            MUSIC_SEEK_X - 2.5 + MUSIC_SEEK_WIDTH * f,
+            89.0,
+            5.0,
+            5.0,
+            WHITE,
+        );
+        r.text(
+            &format_time(position / 1000),
+            MUSIC_SEEK_X,
+            98.0,
+            65.0,
+            10.,
+            false,
+            DIM,
+        );
+        r.text(
+            &format!(
+                "-{}",
+                format_time(a.media.duration.saturating_sub(position) / 1000)
+            ),
+            338.0,
+            98.0,
+            44.0,
+            10.,
+            false,
+            DIM,
+        );
+        a.hits.push(Hit {
+            x: r.ox + MUSIC_SEEK_X - 3.0,
+            y: 82.0,
+            w: MUSIC_SEEK_WIDTH + 6.0,
+            h: 21.0,
+            action: Action::Seek,
+        });
     }
-    r.ellipse(
-        MUSIC_SEEK_X - 2.5 + MUSIC_SEEK_WIDTH * f,
-        89.0,
-        5.0,
-        5.0,
-        WHITE,
-    );
-    r.text(
-        &format_time(position / 1000),
-        MUSIC_SEEK_X,
-        98.0,
-        65.0,
-        8.5,
-        false,
-        DIM,
-    );
-    r.text(
-        &format!(
-            "-{}",
-            format_time(a.media.duration.saturating_sub(position) / 1000)
-        ),
-        344.0,
-        98.0,
-        44.0,
-        8.5,
-        false,
-        DIM,
-    );
-    a.hits.push(Hit {
-        x: r.ox + MUSIC_SEEK_X - 3.0,
-        y: 82.0,
-        w: MUSIC_SEEK_WIDTH + 6.0,
-        h: 21.0,
-        action: Action::Seek,
-    });
     button(
         a,
         r,
         "Lyrics",
         36.0,
-        116.0,
-        58.0,
+        117.0,
+        80.0,
         25.0,
         0,
         Action::ToggleLyrics,
@@ -1490,90 +1783,77 @@ unsafe fn music(a: &mut App, r: &mut Renderer) {
         111.0,
         34.0,
         34.0,
-        0xff24282a,
+        if color == MINT {
+            0xff245c4b
+        } else {
+            (color & 0x00ffffff) | 0x66000000
+        },
         Action::MediaPlay,
     );
     let zoom = a.button_zoom(Action::MediaPlay);
-    if a.media.playing {
-        r.round_rect(
-            211.0 - 5.0 * zoom,
-            128.0 - 6.0 * zoom,
-            3.5 * zoom,
-            12.0 * zoom,
-            0.75,
-            WHITE,
-            None,
-        );
-        r.round_rect(
-            211.0 + 2.0 * zoom,
-            128.0 - 6.0 * zoom,
-            3.5 * zoom,
-            12.0 * zoom,
-            0.75,
-            WHITE,
-            None,
-        );
-    } else {
-        r.triangle(
-            [
-                (211.0 - 3.0 * zoom, 128.0 - 6.5 * zoom),
-                (211.0 + 7.0 * zoom, 128.0),
-                (211.0 - 3.0 * zoom, 128.0 + 6.5 * zoom),
-            ],
-            WHITE,
-        );
-    }
+    transport_icon(a, r, 211., 128., zoom);
 }
 unsafe fn focus(a: &mut App, r: &mut Renderer) {
-    let accent = if a.focus.mode == 0 { 0xffbaa9ff } else { MINT };
+    let accent = focus_accent(a);
+    let seconds = a.focus.seconds();
+    let cycle = a.focus.cycle();
 
-    r.centered_text(a.focus.label(), 210.0, 37.0, 190.0, 10.0, false, accent);
-    r.centered_text(
-        &format_time(a.focus.seconds()),
-        210.0,
-        52.0,
-        170.0,
-        34.0,
-        true,
-        WHITE,
-    );
+    r.centered_text(a.focus.label(), 210.0, 33.0, 190.0, 11.0, false, accent);
+    r.centered_text(&format_time(seconds), 210.0, 46.0, 180.0, 39.0, true, WHITE);
     button(a, r, "Break", 36.0, 58.0, 58.0, 28.0, 0, Action::FocusShort);
     button(
         a,
         r,
         if a.focus.running { "Pause" } else { "Start" },
-        324.0,
+        326.0,
         58.0,
         58.0,
         28.0,
-        0xff344737,
+        if a.focus.mode == 0 {
+            0xff493b78
+        } else {
+            0xff245c4b
+        },
         Action::FocusToggle,
     );
-    button(a, r, "Focus", 26.0, 103.0, 64.0, 21.0, 0, Action::FocusWork);
+    button(a, r, "Focus", 36.0, 103.0, 58.0, 21.0, 0, Action::FocusWork);
     button(
         a,
         r,
         "Reset",
-        336.0,
+        326.0,
         103.0,
-        52.0,
+        58.0,
         21.0,
         0,
         Action::FocusReset,
     );
-    let f = 1.0 - a.focus.seconds() as f32 / a.focus.duration() as f32;
-    r.round_rect(108.0, 108.0, 198.0, 4.0, 2.0, 0xff2a3040, None);
-    if f > 0.0 {
-        r.round_rect(108.0, 108.0, 198.0 * f, 4.0, 2.0, accent, None);
+    let f = 1.0 - seconds as f32 / a.focus.duration() as f32;
+    for i in 1..=4 {
+        let x = 111.0 + (i - 1) as f32 * 51.0;
+        let track = if i < cycle {
+            0xffbaa9ff
+        } else if i == cycle {
+            accent & 0x55ffffff
+        } else {
+            0xff292934
+        };
+        r.round_rect(x, 107.0, 45.0, 5.0, 2.5, track, None);
+        if i == cycle {
+            if f > 0.0 {
+                r.round_rect(x, 107.0, 45.0 * f, 5.0, 2.5, accent, None);
+            }
+            r.ellipse(x + 45.0 * f - 3.5, 106.0, 7.0, 7.0, accent);
+        }
     }
     r.centered_text(
-        &format!("Cycle {} of 4", a.focus.sessions % 4 + 1),
+        &format!("Cycle {cycle} of 4"),
         210.0,
         117.0,
         160.0,
-        8.5,
+        10.0,
         false,
-        DIM,
+        0xffb7b7c4,
     );
 }
 
@@ -1727,6 +2007,8 @@ unsafe fn water(a: &mut App, r: &mut Renderer) {
     r.text(
         &if f >= 1.0 {
             "Daily goal reached".into()
+        } else if !a.state.water_reminders {
+            "Reminders off".into()
         } else {
             format!("Next reminder {}", a.state.next_water.format("%H:%M"))
         },
@@ -1772,31 +2054,35 @@ unsafe fn water(a: &mut App, r: &mut Renderer) {
         true,
         DIM,
     );
-    r.centered_text(
-        &format!("{}%", (f * 100.0) as u32),
-        366.0,
-        40.0,
-        64.0,
-        21.0,
-        true,
-        BLUE,
-    );
+    let percent = format!("{}%", (f * 100.0) as u32);
     r.line(201.0, 42.0, 201.0, 128.0, 0xff20232b, 1.0);
     if !a.water_view {
-        r.round_rect(218.0, 86.0, 164.0, 5.0, 2.5, 0xff272e37, None);
-        if f > 0.0 {
-            r.round_rect(218.0, 86.0, 164.0 * f, 5.0, 2.5, BLUE, None);
+        r.ellipse(317., 42., 64., 64., 0xff0c1c28);
+        let fill = a.water_fill.map_or(f, |(start, from)| {
+            let t = (start.elapsed().as_secs_f32() / 0.38).min(1.);
+            from + (f - from) * t * t * (3. - 2. * t)
+        });
+        if fill > 0. {
+            let level = 106. - 64. * fill;
+            let clip = r.save();
+            r.clip(r.ox + 317., r.oy + level, 64., 64. * fill);
+            r.ellipse(317., 42., 64., 64., 0xff165580);
+            r.restore(clip);
         }
+        r.circle_outline(349., 74., 32., 0xff326587, 1.3);
+        r.centered_text(&percent, 349., 61., 62., 16., true, WHITE);
         r.text(
-            &format!("{} ml to go", a.state.goal_ml.saturating_sub(ml)),
+            &format!("{} ml", a.state.goal_ml.saturating_sub(ml)),
             218.0,
-            107.0,
-            110.0,
-            9.0,
-            false,
-            DIM,
+            64.0,
+            96.0,
+            15.0,
+            true,
+            WHITE,
         );
+        r.text("remaining", 218.0, 89.0, 93.0, 10.0, false, DIM);
     } else {
+        r.centered_text(&percent, 354.0, 39.0, 64.0, 14.0, true, BLUE);
         let hours = a.state.hourly_water();
         let max = hours
             .iter()
@@ -1804,11 +2090,21 @@ unsafe fn water(a: &mut App, r: &mut Renderer) {
             .max()
             .unwrap_or(0)
             .max(a.state.bottle_ml);
-        let start = Local::now().hour().saturating_sub(10);
+        let start = Local::now().hour().saturating_sub(10).min(12);
         for i in 0..12 {
             let hour = (start + i) % 24;
             let h = hours[hour as usize] as f32 / max as f32 * 39.0;
-            if h > 0.0 {
+            if h == 0.0 {
+                r.round_rect(
+                    218.0 + i as f32 * 13.5,
+                    99.0,
+                    9.0,
+                    3.0,
+                    1.5,
+                    0xff324355,
+                    None,
+                );
+            } else {
                 r.round_rect(218.0 + i as f32 * 13.5, 102.0 - h, 9.0, h, 3.0, BLUE, None);
             }
         }
@@ -1838,16 +2134,35 @@ unsafe fn water(a: &mut App, r: &mut Renderer) {
 
 unsafe fn shelf(a: &mut App, r: &mut Renderer) {
     if a.state.shelf.is_empty() {
-        r.text("↗", 36.0, 53.0, 36.0, 27.0, false, MINT);
+        // An open tray and arrow keep the drop target legible without icon fonts.
+        let y = if a.shelf_drag_active { 64.0 } else { 59.0 };
+        r.ellipse(
+            32.0,
+            50.0,
+            44.0,
+            44.0,
+            if a.shelf_drag_active {
+                0xff245c4b
+            } else {
+                0xff17231f
+            },
+        );
+        r.line(54.0, y, 54.0, y + 14.0, MINT, 2.0);
+        for side in [-1.0, 1.0] {
+            r.line(54.0, y + 14.0, 54.0 + side * 5.0, y + 9.0, MINT, 2.0);
+            let edge = 54.0 + side * 10.0;
+            r.line(edge, 75.0, edge, 81.0, MINT, 2.0);
+        }
+        r.line(44.0, 81.0, 64.0, 81.0, MINT, 2.0);
         r.text(
             if a.shelf_drag_active {
                 "Release to add files"
             } else {
                 "Drop files here"
             },
-            80.0,
+            86.0,
             49.0,
-            215.0,
+            208.0,
             14.0,
             true,
             WHITE,
@@ -1858,9 +2173,9 @@ unsafe fn shelf(a: &mut App, r: &mut Renderer) {
             } else {
                 "Drag out or click to open."
             },
-            80.0,
+            86.0,
             75.0,
-            214.0,
+            208.0,
             10.0,
             false,
             DIM,
@@ -1877,10 +2192,10 @@ unsafe fn shelf(a: &mut App, r: &mut Renderer) {
             r,
             "Add files",
             298.0,
-            64.0,
+            58.0,
             88.0,
             28.0,
-            0,
+            0xff254f48,
             Action::ShelfAdd,
         );
         return;
@@ -1969,6 +2284,30 @@ unsafe fn shelf(a: &mut App, r: &mut Renderer) {
 }
 
 unsafe fn todo(a: &mut App, r: &mut Renderer) {
+    if a.state.todos.is_empty() && a.todo_editor.is_none() {
+        r.text("No tasks yet", 36., 44., 330., 17., true, WHITE);
+        r.text(
+            "Add a task with an optional reminder.",
+            36.,
+            71.,
+            339.,
+            11.5,
+            false,
+            DIM,
+        );
+        button(
+            a,
+            r,
+            "+ Add task",
+            36.,
+            100.,
+            96.,
+            28.,
+            0xff245c4b,
+            Action::TodoAdd,
+        );
+        return;
+    }
     let today = Local::now().date_naive();
     let done = a
         .state
@@ -2034,64 +2373,51 @@ unsafe fn todo(a: &mut App, r: &mut Renderer) {
         return;
     }
 
-    if a.state.todos.is_empty() {
-        r.centered_text("No tasks yet.", 304.0, 61.0, 182.0, 12.0, true, WHITE);
-        r.centered_text(
-            "Add a task to get started.",
-            304.0,
-            87.0,
-            182.0,
-            9.0,
-            false,
-            DIM,
-        );
-    } else {
-        for row in 0..3 {
-            let i = a.todo_scroll + row;
-            if i >= a.state.todos.len() {
-                break;
-            }
-            let t = &a.state.todos[i];
-            let y = 38.0 + row as f32 * 30.0;
-            let completed = t.done_at.is_some();
-            r.line(208.0, y + 28.0, 398.0, y + 28.0, 0xff20232b, 1.0);
-            r.ring(
-                220.0,
-                y + 13.5,
-                5.5,
-                if completed { 1.0 } else { 0.0 },
-                MINT,
-                1.5,
-                false,
-            );
-            if completed {
-                r.line(217.0, y + 13.0, 220.0, y + 16.0, WHITE, 1.0);
-                r.line(220.0, y + 16.0, 224.0, y + 10.0, WHITE, 1.0);
-            }
-            r.text(
-                &t.title,
-                232.0,
-                y + 4.0,
-                160.0,
-                10.5,
-                false,
-                if completed { DIM } else { WHITE },
-            );
-            a.hits.push(Hit {
-                x: r.ox + 208.0,
-                y,
-                w: 24.0,
-                h: 27.0,
-                action: Action::TodoToggle(i),
-            });
-            a.hits.push(Hit {
-                x: r.ox + 232.0,
-                y,
-                w: 166.0,
-                h: 27.0,
-                action: Action::TodoEdit(i),
-            });
+    for row in 0..3 {
+        let i = a.todo_scroll + row;
+        if i >= a.state.todos.len() {
+            break;
         }
+        let t = &a.state.todos[i];
+        let y = 38.0 + row as f32 * 30.0;
+        let completed = t.done_at.is_some();
+        r.line(208.0, y + 28.0, 398.0, y + 28.0, 0xff20232b, 1.0);
+        r.ring(
+            220.0,
+            y + 13.5,
+            5.5,
+            if completed { 1.0 } else { 0.0 },
+            MINT,
+            1.5,
+            false,
+        );
+        if completed {
+            r.line(217.0, y + 13.0, 220.0, y + 16.0, WHITE, 1.0);
+            r.line(220.0, y + 16.0, 224.0, y + 10.0, WHITE, 1.0);
+        }
+        r.text(
+            &t.title,
+            232.0,
+            y + 4.0,
+            160.0,
+            10.5,
+            false,
+            if completed { DIM } else { WHITE },
+        );
+        a.hits.push(Hit {
+            x: r.ox + 208.0,
+            y,
+            w: 24.0,
+            h: 27.0,
+            action: Action::TodoToggle(i),
+        });
+        a.hits.push(Hit {
+            x: r.ox + 232.0,
+            y,
+            w: 166.0,
+            h: 27.0,
+            action: Action::TodoEdit(i),
+        });
     }
 }
 
@@ -2505,12 +2831,12 @@ unsafe fn lyrics(a: &mut App, r: &mut Renderer) {
         Action::ToggleLyrics,
     );
     artwork(a, r, 22.0, 43.0, 54.0);
-    r.text(&a.media.title, 88.0, 45.0, 153.0, 14.0, true, WHITE);
+    track_title(a, r, 88., 45., 153., 14.);
     r.text(&a.media.artist, 88.0, 67.0, 153.0, 10.0, false, DIM);
     button(
         a,
         r,
-        if a.media.playing { "Ⅱ" } else { "▶" },
+        "",
         99.0,
         103.0,
         34.0,
@@ -2518,6 +2844,7 @@ unsafe fn lyrics(a: &mut App, r: &mut Renderer) {
         0xff22222a,
         Action::MediaPlay,
     );
+    transport_icon(a, r, 116., 115., 0.8 * a.button_zoom(Action::MediaPlay));
     r.rect(251.0, 35.0, 1.0, 114.0, EDGE);
     if a.media.lyrics.is_empty() {
         r.text(&a.media.lyric_status, 265.0, 47.0, 233.0, 12.0, false, DIM);
@@ -2565,12 +2892,18 @@ unsafe fn lyrics(a: &mut App, r: &mut Renderer) {
             265.0,
             39.0 + row as f32 * 23.0,
             230.0,
-            15.0,
-            true,
+            if !a.media.lyrics_synced {
+                15.
+            } else if i == current {
+                16.
+            } else {
+                13.
+            },
+            !a.media.lyrics_synced || i == current,
             if !a.media.lyrics_synced || i == current {
                 WHITE
             } else {
-                0xff686876
+                0xff92939e
             },
         );
         if a.media.lyrics_synced {

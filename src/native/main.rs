@@ -9,6 +9,7 @@ mod context;
 mod devices;
 mod diagnostics;
 mod dialogs;
+mod dock;
 mod dropfiles;
 mod eyes;
 mod foreground;
@@ -59,6 +60,25 @@ const WM_MOUSELEAVE: u32 = 0x02a3;
 #[link(name = "user32")]
 extern "system" {
     fn MessageBeep(kind: u32) -> i32;
+}
+#[link(name = "winmm")]
+extern "system" {
+    fn PlaySoundW(sound: *const u16, module: HMODULE, flags: u32) -> i32;
+}
+
+// Keep the WAV in static storage until Windows finishes asynchronous playback.
+fn play_focus_chime() -> bool {
+    const SND_ASYNC: u32 = 1;
+    const SND_NODEFAULT: u32 = 2;
+    const SND_MEMORY: u32 = 4;
+    static CHIME: &[u8] = include_bytes!("../../assets/focus-complete.wav");
+    unsafe {
+        PlaySoundW(
+            CHIME.as_ptr().cast(),
+            null_mut(),
+            SND_MEMORY | SND_ASYNC | SND_NODEFAULT,
+        ) != 0
+    }
 }
 pub const WM_MEDIA: u32 = WM_APP + 1;
 const WM_TRAY: u32 = WM_APP + 2;
@@ -241,6 +261,8 @@ pub struct App {
     pub state: State,
     pub store: Store,
     pub focus: FocusTimer,
+    focus_digits: Option<u64>,
+    focus_roll: Option<Instant>,
     pub mixer: mixer::Mixer,
     pub widgets: widgets::Widgets,
     pub media: MediaState,
@@ -263,6 +285,12 @@ pub struct App {
     pub todo_editor: Option<todo::InlineEditor>,
     pub lyric_scroll: i32,
     pub hover: bool,
+    nav_edge: i8,
+    water_fill: Option<(Instant, f32)>,
+    nav_footer: bool,
+    arrow_fade: motion::Fade,
+    dot_fade: motion::Fade,
+    task_smile: Option<Instant>,
     pub mouse_down: Option<(f32, f32, Option<Action>)>,
     pub drag_started: bool,
     pub closing: Option<Instant>,
@@ -275,6 +303,9 @@ pub struct App {
     pub preview: bool,
     pub synthetic_input: bool,
     pub current_art: usize,
+    cover_change: Option<Instant>,
+    track_since: Instant,
+    play_fade: motion::Fade,
     pub tray_icon: HICON,
     pub fullscreen: bool,
     pub network: network::Monitor,
@@ -337,7 +368,17 @@ impl App {
         let left = (GetSystemMetrics(SM_CXSCREEN) - width) / 2;
         let renderer = Renderer::new(width, height, scale)?;
         let mut power: SYSTEM_POWER_STATUS = std::mem::zeroed();
-        GetSystemPowerStatus(&mut power);
+        if GetSystemPowerStatus(&mut power) == 0 {
+            power.ACLineStatus = 255;
+        }
+        let mut mode = motion::PowerMode::detect(&power);
+        if std::env::var_os("LUMA_SYNTHETIC_INPUT").is_some() {
+            mode = match std::env::var("LUMA_TEST_BATTERY").as_deref() {
+                Ok("1") => motion::PowerMode::Battery,
+                Ok("saver") => motion::PowerMode::Saver,
+                _ => mode,
+            };
+        }
         let volume = audio_endpoint();
         let last_volume = audio_volume(&volume);
         let mut clipboard = clipboard::History::new(store.root.clone(), hwnd as isize);
@@ -353,6 +394,8 @@ impl App {
             state,
             store,
             focus: FocusTimer::default(),
+            focus_digits: None,
+            focus_roll: None,
             mixer: mixer::Mixer::default(),
             widgets,
             media: MediaState::default(),
@@ -375,11 +418,17 @@ impl App {
             todo_editor: None,
             lyric_scroll: 0,
             hover: false,
+            nav_edge: 0,
+            water_fill: None,
+            nav_footer: false,
+            arrow_fade: Default::default(),
+            dot_fade: Default::default(),
+            task_smile: None,
             mouse_down: None,
             drag_started: false,
             closing: None,
             open_anim: None,
-            frame_clock: motion::FrameClock::new()?,
+            frame_clock: motion::FrameClock::new(mode)?,
             window_width: 150.0,
             window_height: 30.0,
             last_minute: Local::now().minute(),
@@ -387,6 +436,9 @@ impl App {
             preview,
             synthetic_input: std::env::var_os("LUMA_SYNTHETIC_INPUT").is_some(),
             current_art: 0,
+            cover_change: None,
+            track_since: Instant::now(),
+            play_fade: Default::default(),
             tray_icon: null_mut(),
             fullscreen: false,
             network: network::Monitor::new(network::snapshot()),
@@ -452,10 +504,40 @@ impl App {
             log(&e);
         }
     }
+    fn focus_active(&self) -> bool {
+        self.state.pages[1] && self.focus.running
+    }
+    fn focus_badge(&self) -> bool {
+        self.focus_active()
+            && !self.expanded
+            && self.peek.is_none()
+            && !self.capture.recording()
+            && !self.session_locked
+            && self.launcher.is_none()
+            && self.settings.is_none()
+    }
+    // Animate a single step only. Resuming after sleep or a notification snaps to the deadline.
+    fn sync_focus_digits(&mut self) {
+        if !self.focus_badge() || self.compact() || self.fullscreen || self.open_anim.is_some() {
+            self.focus_digits = None;
+            self.focus_roll = None;
+            return;
+        }
+        let seconds = self.focus.seconds();
+        let previous = self.focus_digits.replace(seconds);
+        if previous != Some(seconds) {
+            self.focus_roll = (previous == Some(seconds + 1)).then(Instant::now);
+        } else if self
+            .focus_roll
+            .is_some_and(|start| start.elapsed() >= ui::DIGIT_ROLL)
+        {
+            self.focus_roll = None;
+        }
+    }
     pub fn compact(&self) -> bool {
         foreground::compact(
             self.state.minimal,
-            self.browser_active || self.game_active,
+            (self.browser_active && !self.focus_active()) || self.game_active,
             self.capture.recording(),
         )
     }
@@ -552,7 +634,25 @@ impl App {
         ) {
             self.animate();
         }
-        if self.visualizer_visible() || self.notice_animated() || self.shelf_ripple_visible() {
+        self.paint_frame();
+    }
+    unsafe fn paint_frame(&mut self) {
+        if self
+            .cover_change
+            .is_some_and(|at| at.elapsed() >= ui::COVER_FADE || !self.player_visible())
+        {
+            self.cover_change = None;
+            if let Some(r) = &mut self.renderer {
+                r.remove_image("prior_cover");
+            }
+        }
+        self.sync_focus_digits();
+        if self.player_moving()
+            || self.focus_roll.is_some()
+            || self.visualizer_visible()
+            || self.notice_animated()
+            || self.shelf_ripple_visible()
+        {
             self.animate();
         }
         if let Some(mut renderer) = self.renderer.take() {
@@ -574,7 +674,12 @@ impl App {
         if self.state.pages[7] && !self.session_locked {
             if self.monitor_worker.is_none() {
                 match system_monitor::Worker::start(self.hwnd as isize) {
-                    Ok(worker) => self.monitor_worker = Some(worker),
+                    Ok(worker) => {
+                        if self.frame_clock.power.get().economical() {
+                            let _ = worker.tx.send(system_monitor::Command::Economy(true));
+                        }
+                        self.monitor_worker = Some(worker);
+                    }
                     Err(error) => log(&error),
                 }
             }
@@ -705,7 +810,8 @@ impl App {
         self.state.expressions && self.state.context_aware
     }
     pub fn reaction_visible(&self) -> bool {
-        self.reactions_enabled()
+        !self.focus_badge()
+            && self.reactions_enabled()
             && !self.expanded
             && !self.hover
             && self.settings.is_none()
@@ -977,10 +1083,19 @@ impl App {
         self.peek = None;
         self.page = target;
         let size = ui::page_size(target);
+        if geometry.1 != size.1 && self.nav_footer {
+            self.nav_footer = false;
+            self.dot_fade.set(false);
+            self.set_button_hover(None);
+        }
         if geometry != size {
             self.open_anim = Some(motion::ShapeMotion {
                 start: Instant::now(),
-                duration: Duration::from_millis(380),
+                duration: if slide {
+                    motion::SLIDE
+                } else {
+                    Duration::from_millis(380)
+                },
                 from: geometry,
                 to: size,
                 closing: false,
@@ -1055,6 +1170,18 @@ impl App {
             delta,
         );
     }
+    unsafe fn focus_complete(&mut self) {
+        if !self.preview && !self.synthetic_input {
+            play_focus_chime();
+        }
+        self.show_peek_with_avatar(
+            "Focus complete",
+            format!("Time for a {} min break", self.focus.duration() / 60),
+            MINT,
+            false,
+            notice_eyes::Face::FocusComplete,
+        );
+    }
     pub unsafe fn show_peek(
         &mut self,
         title: impl Into<String>,
@@ -1124,7 +1251,9 @@ impl App {
         {
             return;
         }
-        let lifetime = if title == "Welcome" {
+        let lifetime = if avatar == notice_eyes::Face::FocusComplete {
+            Duration::from_secs(4)
+        } else if title == "Welcome" {
             Duration::from_millis(1800)
         } else if self.browser_active {
             SHORT_PREVIEW_DURATION
@@ -1385,6 +1514,11 @@ impl App {
                 self.draw();
             }
             Action::Drink => {
+                let from = self.state.water_today() as f32 / self.state.goal_ml as f32;
+                if from < 1. && !self.water_view {
+                    self.water_fill = Some((Instant::now(), from));
+                    self.animate();
+                }
                 self.state.drink();
                 self.save();
                 self.peek = None;
@@ -1418,6 +1552,12 @@ impl App {
                     } else {
                         Some(Local::now())
                     };
+                    self.task_smile =
+                        (t.done_at.is_some() && self.state.mascot && self.reactions_enabled())
+                            .then(Instant::now);
+                    if self.task_smile.is_some() {
+                        self.animate();
+                    }
                     self.save();
                     self.draw();
                 }
@@ -1856,8 +1996,55 @@ impl App {
             self.draw();
         }
     }
+    fn player_visible(&self) -> bool {
+        self.expanded
+            && (self.page == 0 || self.lyrics)
+            && self.state.pages[0]
+            && self.settings.is_none()
+            && self.launcher.is_none()
+            && self.peek.is_none()
+            && !self.session_locked
+            && !self.fullscreen
+    }
+    fn player_moving(&self) -> bool {
+        self.player_visible() && (self.play_fade.moving() || self.cover_change.is_some())
+    }
+    unsafe fn update_player(&mut self, next: &MediaState, ptr: usize) {
+        let visible = self.player_visible();
+        if self.media.playing != next.playing {
+            if visible {
+                self.play_fade.set(next.playing);
+            } else {
+                self.play_fade.finish(next.playing);
+            }
+        }
+        if self.media.title != next.title || self.media.artist != next.artist {
+            self.lyric_scroll = 0;
+            self.track_since = Instant::now();
+        } else if !self.media.playing && next.playing {
+            self.track_since = Instant::now();
+        }
+        if self.current_art != ptr {
+            if let Some(renderer) = &mut self.renderer {
+                if visible && renderer.has_album() && next.artwork.is_some() {
+                    renderer.retain_cover();
+                    self.cover_change = Some(Instant::now());
+                } else {
+                    self.cover_change = None;
+                    renderer.remove_image("prior_cover");
+                }
+                if let Some(bytes) = &next.artwork {
+                    renderer.load_image("album", bytes);
+                } else {
+                    renderer.remove_image("album");
+                }
+            }
+            self.current_art = ptr;
+        }
+    }
     fn visualizer_visible(&self) -> bool {
-        self.state.pages[0]
+        !self.focus_badge()
+            && self.state.pages[0]
             && !self.session_locked
             && self.media.playing
             && !self.fullscreen
@@ -1872,8 +2059,25 @@ impl App {
                     && self.reactions.active.is_none()
                     && (!self.state.context_feature(1) || self.context.microphone.is_none())))
     }
+    unsafe fn update_eyes(&mut self) -> bool {
+        let starting = self.eyes.start.is_none();
+        let active = self.eyes.update(self.eyes_eligible(), Instant::now());
+        // Sample idle duration only on entry, never on every frame.
+        if starting && active && !self.preview && !self.media.playing && self.reactions_enabled() {
+            let mut input = LASTINPUTINFO {
+                cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+                dwTime: 0,
+            };
+            self.eyes.sleepy = GetLastInputInfo(&mut input) != 0
+                && windows_sys::Win32::System::SystemInformation::GetTickCount()
+                    .wrapping_sub(input.dwTime)
+                    >= 120_000;
+        }
+        active
+    }
     fn eyes_eligible(&self) -> bool {
-        self.reactions.active.is_none()
+        !self.focus_badge()
+            && self.reactions.active.is_none()
             && !self.session_locked
             && self.state.mascot
             && self.settings.is_none()
@@ -1905,7 +2109,7 @@ impl App {
             && (self.page == 10 || self.widgets.library.page(self.page).is_some())
             && self.settings.is_none()
             && self.launcher.is_none();
-        if self.eyes.update(self.eyes_eligible(), Instant::now()) {
+        if self.update_eyes() {
             self.animate();
             redraw = true;
         }
@@ -1933,21 +2137,22 @@ impl App {
         {
             self.dismiss_peek();
         }
+        redraw |= self.focus_badge() && !self.fullscreen;
         if self.state.pages[1] && self.focus.tick() {
-            MessageBeep(MB_OK);
-            self.show_peek(
-                if self.focus.mode == 0 {
-                    "Focus Time!"
-                } else {
-                    "Break Time!"
-                },
-                self.focus.label(),
-                RED,
-                false,
-            );
-            self.react(reactions::Mood::Awake);
+            redraw = true;
+            if self.focus.mode == 0 {
+                MessageBeep(MB_OK);
+                self.show_peek("Focus Time!", self.focus.label(), RED, false);
+                self.react(reactions::Mood::Awake);
+            } else {
+                self.focus_complete();
+            }
         }
-        if self.dialog.is_null()
+        let resting_notice = self.peek.as_ref().is_some_and(|p| {
+            p.avatar == notice_eyes::Face::FocusComplete && Instant::now() < p.until
+        });
+        if !resting_notice
+            && self.dialog.is_null()
             && !self.overview.editing()
             && self.water_editor.is_none()
             && !(self.page == 4 && self.todo_editor.is_some())
@@ -1986,6 +2191,14 @@ impl App {
         }
         let mut p: SYSTEM_POWER_STATUS = std::mem::zeroed();
         if !self.synthetic_input && GetSystemPowerStatus(&mut p) != 0 {
+            let mode = motion::PowerMode::detect(&p);
+            if self.frame_clock.power.replace(mode).economical() != mode.economical() {
+                if let Some(worker) = &self.monitor_worker {
+                    let _ = worker
+                        .tx
+                        .send(system_monitor::Command::Economy(mode.economical()));
+                }
+            }
             let mood = reactions::power(
                 self.last_power,
                 (p.ACLineStatus, p.BatteryLifePercent),
@@ -2077,10 +2290,13 @@ impl App {
                 },
             );
         }
-        if self.expanded && (self.page == 0 || self.page == 1 || self.lyrics) {
-            redraw = true;
+        if self.expanded && self.settings.is_none() && self.launcher.is_none() {
+            redraw |= (self.page == 1 && self.focus_active())
+                || ((self.page == 0 || self.lyrics)
+                    && self.media.playing
+                    && !self.visualizer_visible());
         }
-        if redraw {
+        if redraw && !self.fullscreen {
             self.draw();
         }
     }
@@ -2122,8 +2338,8 @@ impl App {
             self.reaction_visible(),
             Instant::now(),
         );
-        active |= self.eyes.update(self.eyes_eligible(), Instant::now());
-        active |= self.notice_animated();
+        active |= self.update_eyes();
+        active |= self.notice_animated() || self.arrow_fade.moving() || self.dot_fade.moving();
         if self.shelf_ripple.as_ref().is_some_and(|r| !r.active()) {
             self.shelf_ripple = None;
         }
@@ -2151,11 +2367,12 @@ impl App {
                     self.peek = None;
                     self.expanded = false;
                     self.lyrics = false;
+                    self.auxiliary_services();
                 }
             }
         }
         if let Some(t) = &self.transition {
-            if t.start.elapsed() < Duration::from_millis(340) {
+            if t.start.elapsed() < motion::SLIDE {
                 active = true;
             } else {
                 self.transition = None;
@@ -2165,10 +2382,31 @@ impl App {
                 }
             }
         }
-        active |= self.visualizer_visible();
+        if let Some((start, _)) = self.water_fill {
+            if self.expanded
+                && self.page == 2
+                && !self.water_view
+                && start.elapsed().as_secs_f32() < 0.38
+            {
+                active = true;
+            } else {
+                self.water_fill = None;
+            }
+        }
+        if let Some(start) = self.task_smile {
+            if self.expanded && self.page == 4 && start.elapsed().as_secs_f32() < 0.75 {
+                active = true;
+            } else {
+                self.task_smile = None;
+            }
+        }
+        active |= self.visualizer_visible() || self.player_moving();
         active |= settings::preview_active(self);
-        self.draw();
-        if !active && self.closing.is_none() {
+        // Do not resubmit an unchanged panel while waiting for the leave delay.
+        if active || self.focus_roll.is_some() || self.closing.is_none() {
+            self.paint_frame();
+        }
+        if !active && self.focus_roll.is_none() && self.closing.is_none() {
             self.frame_clock.stop();
         }
     }
@@ -2257,7 +2495,7 @@ impl App {
                 self.draw();
             }
             103 => {
-                MessageBoxW(self.hwnd,wide("Luma 1.16.0\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
+                MessageBoxW(self.hwnd,wide("Luma 1.20.0\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
             }
             104 => {
                 PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
@@ -2400,6 +2638,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
     let handled = matches!(
         msg,
         WM_TIMER
+            | WM_DISPLAYCHANGE
             | WM_MOUSEMOVE
             | WM_MOUSELEAVE
             | WM_LBUTTONDOWN
@@ -2465,6 +2704,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
         let x = (l as u16 as i16) as f32 / a.scale;
         let y = ((l as u32 >> 16) as u16 as i16) as f32 / a.scale;
         match msg {
+            WM_DISPLAYCHANGE => a.frame_clock.display_changed(),
             WM_INPUT => a.raw_keyboard(l),
             WM_TIMER => {
                 if w == PREVIEW_TIMEOUT_TIMER {
@@ -2553,9 +2793,28 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                     }
                 }
                 a.closing = None;
+                let edge = if (x - 320.).abs() >= a.window_width * 0.5 - 46. {
+                    (x - 320.).signum() as i8
+                } else {
+                    0
+                };
+                let footer = a.expanded && !a.lyrics && a.settings.is_none() && a.launcher.is_none()
+                    && a.water_editor.is_none() && !a.overview.editing() && !a.widgets.editing()
+                    && a.window_height > 150. && y >= a.window_height - 14.
+                    && (x - 320.).abs() <= 140.;
+                if (edge, footer) != (a.nav_edge, a.nav_footer) {
+                    (a.nav_edge, a.nav_footer) = (edge, footer);
+                    a.arrow_fade.set(edge != 0);
+                    a.dot_fade.set(footer);
+                    if a.expanded { a.animate(); }
+                }
                 a.set_button_hover(a.hit(x, y));
             }
             WM_MOUSELEAVE => {
+                a.nav_edge = 0;
+                a.nav_footer = false;
+                a.arrow_fade.set(false);
+                a.dot_fade.set(false);
                 a.set_button_hover(None);
                 a.frame_clock
                     .record(Duration::ZERO, (a.window_width, a.window_height), "leave");
@@ -2764,16 +3023,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                         || s.lyric_status != a.media.lyric_status
                         || s.lyrics.len() != a.media.lyrics.len();
                     let seeked = s.position.abs_diff(a.media.position()) > 750;
-                    if ptr != a.current_art {
-                        if let Some(renderer) = &mut a.renderer {
-                            if let Some(bytes) = &s.artwork {
-                                renderer.load_image("album", bytes);
-                            } else {
-                                renderer.remove_image("album");
-                            }
-                        }
-                        a.current_art = ptr;
-                    }
+                    a.update_player(&s,ptr);
                     let began = s.playing
                         && a.media.available
                         && (!a.media.playing || s.title != a.media.title);
@@ -2889,6 +3139,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                 let value=serde_json::json!({
                     "page":a.page,"expanded":a.expanded,"animating":a.open_anim.is_some()||a.transition.is_some(),
                     "launcher":a.launcher.as_ref().map(|s|serde_json::json!({"query":s.field.text(),"closing":s.closing,"target":s.results.get(s.selected).map(|e|e.target.as_str())})),
+                    "focusDigits":a.focus_digits,"focusRunning":a.focus.running,"focusRoll":a.focus_roll.is_some(),
                     "review":a.widgets.review.is_some(),"builder":a.widgets.builder.is_some(),"pages":a.active_pages()
                 });
                 let _=std::fs::create_dir_all(&a.store.root);
@@ -3177,6 +3428,9 @@ unsafe fn run() -> Result<(), String> {
     app.draw();
     app.refresh_foreground(GetForegroundWindow());
     if preview {
+        if args.iter().any(|x| x == "--focus-chime") && !play_focus_chime() {
+            return Err("Windows could not play the Focus chime".into());
+        }
         diagnostics::ui_check(&mut app, args.iter().any(|x| x == "--ui-test"))?;
         app.save();
         DestroyWindow(hwnd);
@@ -3294,7 +3548,17 @@ unsafe fn run() -> Result<(), String> {
                         (a.window_width, a.window_height),
                         phase,
                     );
-                    a.frame_clock.reschedule();
+                    let interactive = a.open_anim.is_some()
+                        || a.transition.is_some()
+                        || a.arrow_fade.moving()
+                        || a.dot_fade.moving()
+                        || a.player_moving()
+                        || a.hover_buttons
+                            .iter()
+                            .any(|h| h.3.elapsed() < Duration::from_millis(140))
+                        || a.notice_animated()
+                        || a.shelf_ripple_visible();
+                    a.frame_clock.reschedule(interactive);
                 }
             });
         }

@@ -82,11 +82,16 @@ def page(steps):
         send(hwnd, 0x100, 0x27 if steps > 0 else 0x25)
         time.sleep(.37)
 
-def select_dot(target,current):
+def select_dock(target,current):
     count=11
-    start=320-(15+(count-1)*8.5)/2
-    x=start+target*8.5+(11 if current<target else 0)+(7.5 if current==target else 2)
-    click(int(x+.5),155)
+    x=round(320+(target-(count-1)/2)*min(24,276/count))
+    h={8:272,9:248,10:276}.get(current,164)
+    send(hwnd,0x200,0,x|((h-9)<<16))
+    time.sleep(.21)
+    send(hwnd,0x200,0,x|((h+3)<<16))
+    click(x,h+3)
+    time.sleep(.42)
+    send(hwnd,0x200,0,320|(15<<16))
     wait_until(lambda:ui().get('page')==target and not ui().get('animating'))
 
 def state():
@@ -134,11 +139,11 @@ try:
     rect = w.RECT()
     u.GetWindowRect(hwnd, c.byref(rect))
     hover()
-    select_dot(4,0)
+    select_dock(4,0)
     time.sleep(.55)
     click(185, 107)
     assert not u.FindWindowW(None, 'Add task — Luma')
-    results.append('PASS page dots select the inline task page')
+    results.append('PASS dock icons select the inline task page')
     type_inline('Inline controls 🎧')
     send(hwnd,0x100,0x9)
     type_inline('23:59')
@@ -165,7 +170,7 @@ try:
     click(330, 52)
     assert state()['Todos'][-1]['DoneAt'] is not None
     results.append('PASS complete task through native notch hit testing')
-    select_dot(2,4)
+    select_dock(2,4)
     time.sleep(.55)
     click(264, 111)
     assert not u.FindWindowW(None, 'Water settings — Luma')
@@ -187,7 +192,7 @@ try:
     assert state()['Water'][-1]['Ml'] == 450
     results.append('PASS Drink button records configured bottle size')
     # Clipboard UI uses only seeded data. It does not read or replace the system clipboard.
-    hover();select_dot(5,2);time.sleep(.55)
+    hover();select_dock(5,2);time.sleep(.55)
     click(440,75)
     assert sum(e['Pinned'] for e in history()['Entries'])==2
     results.append('PASS clipboard row pin persists and sorts favorites')
@@ -203,7 +208,7 @@ try:
     click(440,47);click(349,141)
     assert len(history()['Entries'])==1 and history()['Entries'][0]['Pinned']
     results.append('PASS clipboard delete and Clear preserve pinned entries')
-    select_dot(6,5);time.sleep(.55)
+    select_dock(6,5);time.sleep(.55)
     click(190,77)
     selector=find('Luma — select capture area');send(selector,0x100,0x1B)
     wait_until(lambda:u.IsWindowVisible(hwnd))

@@ -178,6 +178,7 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
             .unwrap()
             .save_png(&root.join("screenshots/music-title.png"))?;
         a.lyrics = true;
+        a.media.title = "After the Rain".into();
         a.media.lyrics_synced = true;
         a.media.lyrics = [
             "Listen to the rain",
@@ -185,23 +186,64 @@ pub unsafe fn ui_check(a: &mut App, workflow: bool) -> Result<(), String> {
             "Morning finds the rooftops",
             "A little light at last",
             "The city starts to stir",
+            "The morning sun slips through the curtains of the last train home",
+            "We watch the river glow",
+            "And let the daylight in",
         ]
         .iter()
         .enumerate()
         .map(|(i, line)| Lyric {
-            millis: i as u64 * 50_000,
+            millis: 70_000 + i as u64 * 5_000,
             text: line.to_string(),
         })
         .collect();
+        a.media.sampled = Instant::now();
         a.draw();
-        a.renderer
-            .as_ref()
-            .unwrap()
-            .save_png(&root.join("screenshots/music-lyrics.png"))?;
-        assert!(a.hits.iter().any(|h| h.action == Action::Lyric(1)));
+        let snapshot = |a: &App, name: &str| {
+            a.renderer
+                .as_ref()
+                .unwrap()
+                .save_png(&root.join(format!("screenshots/music-lyrics{name}.png")))
+        };
+        snapshot(a, "")?;
+        assert_eq!(a.hit(350., 108.), Some(Action::Lyric(3)));
+        assert_eq!(a.hit(152., 201.), Some(Action::MediaPlay));
+        assert_eq!(a.hit(152., 158.), Some(Action::Seek));
+        a.media.position = 96_000;
+        a.draw();
+        assert_eq!(a.hit(350., 108.), Some(Action::Lyric(5)));
+        assert!(a
+            .hits
+            .iter()
+            .any(|h| h.action == Action::Lyric(5) && h.h > 48.));
+        snapshot(a, "-wrap")?;
+        a.action(Action::LyricsAlign, 0.);
+        snapshot(a, "-align")?;
+        a.action(Action::Lyric(4), 0.);
+        assert!(a.hits.iter().any(|h| h.action == Action::LyricsReset));
+        a.lyric_view.reopen();
+        a.draw();
+        assert_eq!(a.hit(350., 108.), Some(Action::Lyric(4)));
+        a.lyric_view.scroll(&a.media, false);
+        a.draw();
+        assert!(a.hits.iter().any(|h| h.action == Action::LyricsFollow));
+        a.action(Action::LyricsFollow, 0.);
+        a.action(Action::LyricsReset, 0.);
+        assert_eq!(a.hit(350., 108.), Some(Action::Lyric(5)));
+        a.media.lyrics_synced = false;
+        a.lyric_view.reopen();
+        a.draw();
+        assert!(!a
+            .hits
+            .iter()
+            .any(|h| matches!(h.action, Action::Lyric(_) | Action::LyricsAlign)));
+        snapshot(a, "-untimed")?;
         a.lyrics = false;
         a.media.lyrics.clear();
-        a.media.title = "After the Rain".into();
+        results.push(
+            "PASS timed lyric focus, wrapped lines, alignment, follow, reset and untimed reading"
+                .into(),
+        );
         let mut paused = a.media.clone();
         paused.playing = false;
         paused.artwork = Some(std::sync::Arc::new(

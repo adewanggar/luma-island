@@ -128,7 +128,7 @@ Notch Luma memiliki bahu lengkung yang menyatu dengan tepi atas layar dan sudut 
 | Minimal/browser | 112 × 5 px |
 | Halaman reguler | 420 × 164 px |
 | Notifikasi | 360 × 60 px |
-| Lirik | 520 × 164 px |
+| Lirik | 520 × 232 px |
 | Launcher | 560 × 272 px |
 | Daily Overview | 560 × 272 px |
 | Per-app Mixer | 520 × 248 px |

@@ -283,38 +283,87 @@ pub struct Lyric {
     pub millis: u64,
     pub text: String,
 }
+
+fn lrc_timestamp(stamp: &str) -> Option<u64> {
+    let (minutes, rest) = stamp.trim().split_once(':')?;
+    let minutes = minutes.parse::<u32>().ok()?;
+    let (seconds, fraction) = rest.split_once(['.', ',', ':']).unwrap_or((rest, ""));
+    let seconds = seconds.parse::<u32>().ok()?;
+    if seconds >= 60 || !fraction.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    // Read decimal digits directly so 00:01.001 doesn't round down to 1000 ms.
+    let millis = fraction
+        .bytes()
+        .chain(std::iter::repeat(b'0'))
+        .take(3)
+        .fold(0u64, |n, b| n * 10 + u64::from(b - b'0'));
+    Some(u64::from(minutes) * 60_000 + u64::from(seconds) * 1000 + millis)
+}
+
+// Enhanced LRC may include karaoke word times inside the line.
+fn lyric_text(mut text: &str) -> String {
+    let mut out = String::new();
+    while let Some((before, tag)) = text.split_once('<') {
+        out.push_str(before);
+        if let Some((_, after)) = tag
+            .split_once('>')
+            .filter(|(time, _)| lrc_timestamp(time).is_some())
+        {
+            text = after;
+        } else {
+            out.push('<');
+            text = tag;
+        }
+    }
+    out.push_str(text);
+    out.trim().to_owned()
+}
+
 pub fn parse_lrc(text: &str) -> Vec<Lyric> {
+    let text = text.trim_start_matches('\u{feff}');
     let offset = text
         .lines()
         .find_map(|s| {
-            s.strip_prefix("[offset:")
-                .and_then(|x| x.trim_end_matches(']').parse::<i64>().ok())
+            let (name, value) = s
+                .trim()
+                .strip_prefix('[')?
+                .strip_suffix(']')?
+                .split_once(':')?;
+            if name.trim().eq_ignore_ascii_case("offset") {
+                value.trim().parse::<i32>().ok()
+            } else {
+                None
+            }
         })
         .unwrap_or(0);
     let mut result = Vec::new();
-    for line in text.lines() {
-        let mut rest = line;
+    'lines: for line in text.lines() {
+        let mut rest = line.trim_start();
         let mut stamps = Vec::new();
-        while let Some(after) = rest.strip_prefix('[') {
-            let Some(end) = after.find(']') else { break };
-            let stamp = &after[..end];
-            if let Some((m, s)) = stamp.split_once(':') {
-                if let (Ok(m), Ok(s)) = (m.parse::<u64>(), s.parse::<f64>()) {
-                    if s.is_finite() && s >= 0.0 {
-                        stamps.push(((m as f64 * 60.0 + s) * 1000.0) as i64);
-                    }
-                }
-            }
-            rest = &after[end + 1..];
+        while let Some((stamp, after)) = rest.strip_prefix('[').and_then(|s| s.split_once(']')) {
+            let Some(ms) = lrc_timestamp(stamp) else {
+                break;
+            };
+            stamps.push(ms);
+            rest = after.trim_start();
         }
+        if stamps.is_empty() || rest.len() > 4096 {
+            continue;
+        }
+        let text = lyric_text(rest);
         for stamp in stamps {
             result.push(Lyric {
-                millis: (stamp + offset).max(0) as u64,
-                text: rest.trim().to_string(),
+                millis: stamp.saturating_add_signed(i64::from(offset)),
+                text: text.clone(),
             });
+            if result.len() == 2048 {
+                break 'lines;
+            }
         }
     }
     result.sort_by_key(|x| x.millis);
+    result.dedup_by(|a, b| a.millis == b.millis && a.text == b.text);
     result
 }
 pub fn easing(t: f32) -> f32 {
@@ -451,6 +500,28 @@ mod tests {
         assert_eq!(r.len(), 3);
         assert_eq!(r[0].millis, 1600);
         assert_eq!(r[2].text, "hello");
+    }
+    #[test]
+    fn lrc_reads_word_tags_offsets_and_integer_milliseconds() {
+        let r = parse_lrc(
+            "\u{feff} [Offset: -50 ]\r\n [00:01.001] [00:03,52] <00:01.001>Two <00:01.200>words <3\r\n[00:00.01]Early\n[01:02:5]Late",
+        );
+        assert_eq!(
+            r.iter().map(|l| l.millis).collect::<Vec<_>>(),
+            [0, 951, 3470, 62450]
+        );
+        assert_eq!(r[1].text, "Two words <3");
+        assert_eq!(r[2].text, r[1].text);
+    }
+    #[test]
+    fn lrc_ignores_bad_stamps_and_keeps_timed_gaps() {
+        let r = parse_lrc(
+            "[ar:Artist]\n[00:60]bad\n[00:1e9]bad\n[00:02] \n[00:04.00]Line\n[00:04.00]Line",
+        );
+        assert_eq!(r.len(), 2);
+        assert_eq!(r[0].millis, 2000);
+        assert!(r[0].text.is_empty());
+        assert_eq!(r[1].text, "Line");
     }
     #[test]
     fn animation_easing() {

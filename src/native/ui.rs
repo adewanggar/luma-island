@@ -1,3 +1,4 @@
+pub(crate) mod lyric_panel;
 use crate::{graphics::*, *};
 use chrono::{Datelike, Timelike};
 pub const OPEN_HEIGHT: f32 = 164.0;
@@ -622,7 +623,7 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
         launcher::WIDTH
     } else if a.expanded {
         if a.lyrics {
-            520.0
+            lyric_panel::SIZE.0
         } else {
             page_size(a.page).0
         }
@@ -639,7 +640,7 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
         launcher::HEIGHT
     } else if a.expanded {
         if a.lyrics {
-            OPEN_HEIGHT
+            lyric_panel::SIZE.1
         } else {
             page_size(a.page).1
         }
@@ -935,7 +936,11 @@ pub unsafe fn draw(a: &mut App, r: &mut Renderer) {
         return;
     }
     if a.lyrics {
-        lyrics(a, r);
+        lyric_panel::draw(a, r);
+        if h < lyric_panel::SIZE.1 {
+            let reveal = motion::glide((h - OPEN_HEIGHT) / (lyric_panel::SIZE.1 - OPEN_HEIGHT));
+            r.rect(0., 0., w, h, (((1. - reveal) * 255.) as u32) << 24);
+        }
         shared_header(a, r, w);
         r.restore(clip);
         return;
@@ -1749,25 +1754,27 @@ unsafe fn music(a: &mut App, r: &mut Renderer) {
         0,
         Action::ToggleLyrics,
     );
-    button(a, r, "", 151.0, 111.0, 36.0, 34.0, 0, Action::MediaPrevious);
-    button(a, r, "", 235.0, 111.0, 36.0, 34.0, 0, Action::MediaNext);
+    transport_controls(a, r, 211., 128., color);
+}
+unsafe fn transport_controls(a: &mut App, r: &mut Renderer, center: f32, y: f32, color: u32) {
     for (cx, direction, action) in [
-        (169.0, -1.0, Action::MediaPrevious),
-        (253.0, 1.0, Action::MediaNext),
+        (center - 42., -1.0, Action::MediaPrevious),
+        (center + 42., 1.0, Action::MediaNext),
     ] {
+        button(a, r, "", cx - 18., y - 17., 36., 34., 0, action);
         let zoom = a.button_zoom(action);
         let back = cx - direction * 5.0 * zoom;
         r.triangle(
             [
-                (back, 128.0 - 6.0 * zoom),
-                (cx + direction * 4.0 * zoom, 128.0),
-                (back, 128.0 + 6.0 * zoom),
+                (back, y - 6.0 * zoom),
+                (cx + direction * 4.0 * zoom, y),
+                (back, y + 6.0 * zoom),
             ],
             WHITE,
         );
         r.round_rect(
             cx + (direction * 5.0 - 1.0) * zoom,
-            128.0 - 6.0 * zoom,
+            y - 6.0 * zoom,
             2.0 * zoom,
             12.0 * zoom,
             0.75,
@@ -1779,8 +1786,8 @@ unsafe fn music(a: &mut App, r: &mut Renderer) {
         a,
         r,
         "",
-        194.0,
-        111.0,
+        center - 17.,
+        y - 17.,
         34.0,
         34.0,
         if color == MINT {
@@ -1791,7 +1798,7 @@ unsafe fn music(a: &mut App, r: &mut Renderer) {
         Action::MediaPlay,
     );
     let zoom = a.button_zoom(Action::MediaPlay);
-    transport_icon(a, r, 211., 128., zoom);
+    transport_icon(a, r, center, y, zoom);
 }
 unsafe fn focus(a: &mut App, r: &mut Renderer) {
     let accent = focus_accent(a);
@@ -2818,106 +2825,6 @@ unsafe fn capture_page(a: &mut App, r: &mut Renderer) {
         DIM,
     );
 }
-unsafe fn lyrics(a: &mut App, r: &mut Renderer) {
-    button(
-        a,
-        r,
-        "‹",
-        12.0,
-        11.0,
-        24.0,
-        24.0,
-        0xff22222a,
-        Action::ToggleLyrics,
-    );
-    artwork(a, r, 22.0, 43.0, 54.0);
-    track_title(a, r, 88., 45., 153., 14.);
-    r.text(&a.media.artist, 88.0, 67.0, 153.0, 10.0, false, DIM);
-    button(
-        a,
-        r,
-        "",
-        99.0,
-        103.0,
-        34.0,
-        24.0,
-        0xff22222a,
-        Action::MediaPlay,
-    );
-    transport_icon(a, r, 116., 115., 0.8 * a.button_zoom(Action::MediaPlay));
-    r.rect(251.0, 35.0, 1.0, 114.0, EDGE);
-    if a.media.lyrics.is_empty() {
-        r.text(&a.media.lyric_status, 265.0, 47.0, 233.0, 12.0, false, DIM);
-        a.hits.push(Hit {
-            x: r.ox + 263.0,
-            y: 10.0,
-            w: 240.0,
-            h: 115.0,
-            action: Action::LyricsRetry,
-        });
-        return;
-    }
-    let current = if a.media.lyrics_synced {
-        a.media
-            .lyrics
-            .iter()
-            .rposition(|l| l.millis <= a.media.position())
-            .unwrap_or(0)
-    } else {
-        0
-    };
-    let start = if a.media.lyrics_synced {
-        (current as i32 - 1 + a.lyric_scroll).max(0) as usize
-    } else {
-        a.lyric_scroll.max(0) as usize
-    };
-    if !a.media.lyrics_synced {
-        r.text(
-            "Unsynced lyrics · scroll to read",
-            265.0,
-            148.0,
-            233.0,
-            8.0,
-            false,
-            DIM,
-        );
-    }
-    for row in 0..if a.media.lyrics_synced { 5 } else { 4 } {
-        let i = start + row;
-        if i >= a.media.lyrics.len() {
-            break;
-        }
-        r.text(
-            &a.media.lyrics[i].text,
-            265.0,
-            39.0 + row as f32 * 23.0,
-            230.0,
-            if !a.media.lyrics_synced {
-                15.
-            } else if i == current {
-                16.
-            } else {
-                13.
-            },
-            !a.media.lyrics_synced || i == current,
-            if !a.media.lyrics_synced || i == current {
-                WHITE
-            } else {
-                0xff92939e
-            },
-        );
-        if a.media.lyrics_synced {
-            a.hits.push(Hit {
-                x: r.ox + 263.0,
-                y: 36.0 + row as f32 * 23.0,
-                w: 236.0,
-                h: 23.0,
-                action: Action::Lyric(i),
-            });
-        }
-    }
-}
-
 unsafe fn launcher_panel(a: &mut App, r: &mut Renderer, w: f32, h: f32) {
     let Some(s) = a.launcher.as_ref() else {
         return;

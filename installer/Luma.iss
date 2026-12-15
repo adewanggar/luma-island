@@ -1,5 +1,5 @@
 #ifndef LumaVersion
-  #define LumaVersion "1.20.0"
+  #define LumaVersion "1.21.0"
 #endif
 #ifndef LumaGuid
   #define LumaGuid "2F0517F5-0C8E-47DD-AC12-FF1EA80C36A8"
@@ -52,7 +52,7 @@ Name: "desktop"; Description: "Create a desktop shortcut"; Flags: unchecked
 
 [Files]
 Source: "..\dist\Luma\Luma.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\PANDUAN.md"; DestDir: "{app}"; DestName: "README.md"; Flags: ignoreversion
 Source: "..\WIDGETS.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\widget-examples\*.luma-widget.json"; DestDir: "{app}\widget-examples"; Flags: ignoreversion
 

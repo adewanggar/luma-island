@@ -18,7 +18,7 @@ try {
         (Get-FileHash -LiteralPath $sourceExe).Hash -ne (Get-FileHash -LiteralPath $outputExe).Hash) {
         Copy-Item -LiteralPath $sourceExe -Destination $outputExe
     }
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'README.md') -Destination (Join-Path $output 'README.md')
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'PANDUAN.md') -Destination (Join-Path $output 'README.md')
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'WIDGETS.md') -Destination (Join-Path $output 'WIDGETS.md')
     $widgetExamples = Join-Path $output 'widget-examples'
     New-Item -ItemType Directory -Force $widgetExamples | Out-Null

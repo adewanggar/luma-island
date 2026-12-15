@@ -161,6 +161,9 @@ pub enum Action {
     Seek,
     ToggleLyrics,
     LyricsRetry,
+    LyricsFollow,
+    LyricsAlign,
+    LyricsReset,
     Lyric(usize),
     FocusToggle,
     FocusReset,
@@ -283,7 +286,7 @@ pub struct App {
     pub todo_scroll: usize,
     pub water_editor: Option<water::Editor>,
     pub todo_editor: Option<todo::InlineEditor>,
-    pub lyric_scroll: i32,
+    pub lyric_view: ui::lyric_panel::View,
     pub hover: bool,
     nav_edge: i8,
     water_fill: Option<(Instant, f32)>,
@@ -416,7 +419,7 @@ impl App {
             todo_scroll: 0,
             water_editor: None,
             todo_editor: None,
-            lyric_scroll: 0,
+            lyric_view: Default::default(),
             hover: false,
             nav_edge: 0,
             water_fill: None,
@@ -1001,7 +1004,7 @@ impl App {
                 duration: Duration::from_millis(380),
                 from,
                 to: if self.lyrics {
-                    (520.0, ui::OPEN_HEIGHT)
+                    ui::lyric_panel::SIZE
                 } else {
                     ui::page_size(self.page)
                 },
@@ -1476,24 +1479,68 @@ impl App {
             Action::MediaPrevious => self.send(Command::Previous),
             Action::MediaNext => self.send(Command::Next),
             Action::Seek => {
-                let left = (640.0 - self.window_width) / 2.0;
-                let value = ((x - left - ui::MUSIC_SEEK_X) / ui::MUSIC_SEEK_WIDTH).clamp(0.0, 1.0);
+                let (width, (start, span)) = if self.lyrics {
+                    (ui::lyric_panel::SIZE.0, ui::lyric_panel::SEEK)
+                } else {
+                    (self.window_width, (ui::MUSIC_SEEK_X, ui::MUSIC_SEEK_WIDTH))
+                };
+                let left = (640.0 - width) / 2.0;
+                let value = ((x - left - start) / span).clamp(0.0, 1.0);
+                self.lyric_view.follow();
                 self.send(Command::Seek((self.media.duration as f32 * value) as u64));
             }
             Action::ToggleLyrics => {
                 self.lyrics = !self.lyrics;
                 self.expanded = true;
-                self.lyric_scroll = 0;
+                self.lyric_view.reopen();
                 self.transition = None;
-                if self.lyrics {
-                    self.send(Command::Lyrics);
-                }
+                self.nav_footer = false;
+                self.dot_fade.finish(false);
+                self.set_button_hover(None);
+                let to = if self.lyrics {
+                    self.send(if self.media.lyrics.is_empty() {
+                        Command::Lyrics
+                    } else {
+                        Command::Refresh
+                    });
+                    ui::lyric_panel::SIZE
+                } else {
+                    ui::page_size(self.page)
+                };
+                self.open_anim = Some(motion::ShapeMotion {
+                    start: Instant::now(),
+                    duration: Duration::from_millis(310),
+                    from: (self.window_width, self.window_height),
+                    to,
+                    closing: false,
+                });
+                self.animate();
                 self.draw();
             }
             Action::LyricsRetry => self.send(Command::Lyrics),
+            Action::LyricsFollow => {
+                self.lyric_view.follow();
+                self.draw();
+            }
+            Action::LyricsAlign => {
+                self.lyric_view.toggle_align(&self.media);
+                self.draw();
+            }
+            Action::LyricsReset => {
+                self.lyric_view = Default::default();
+                self.draw();
+            }
             Action::Lyric(i) => {
-                if let Some(l) = self.media.lyrics.get(i) {
-                    self.send(Command::Seek(l.millis));
+                if let Some(line) = self
+                    .media
+                    .lyrics
+                    .get(i)
+                    .filter(|_| self.media.lyrics_synced)
+                {
+                    if let Some(ms) = self.lyric_view.select(line.millis, self.media.position()) {
+                        self.send(Command::Seek(ms));
+                    }
+                    self.draw();
                 }
             }
             Action::FocusToggle => {
@@ -2007,7 +2054,10 @@ impl App {
             && !self.fullscreen
     }
     fn player_moving(&self) -> bool {
-        self.player_visible() && (self.play_fade.moving() || self.cover_change.is_some())
+        self.player_visible()
+            && (self.play_fade.moving()
+                || self.cover_change.is_some()
+                || (self.lyrics && self.lyric_view.moving()))
     }
     unsafe fn update_player(&mut self, next: &MediaState, ptr: usize) {
         let visible = self.player_visible();
@@ -2018,8 +2068,11 @@ impl App {
                 self.play_fade.finish(next.playing);
             }
         }
-        if self.media.title != next.title || self.media.artist != next.artist {
-            self.lyric_scroll = 0;
+        if self.media.lyrics_synced != next.lyrics_synced {
+            self.lyric_view.reopen();
+        }
+        if self.media.title != next.title || self.media.source_artist != next.source_artist {
+            self.lyric_view = Default::default();
             self.track_since = Instant::now();
         } else if !self.media.playing && next.playing {
             self.track_since = Instant::now();
@@ -2495,7 +2548,7 @@ impl App {
                 self.draw();
             }
             103 => {
-                MessageBoxW(self.hwnd,wide("Luma 1.20.0\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.").as_ptr(),wide("About Luma").as_ptr(),MB_OK);
+                MessageBoxW(self.hwnd,wide(concat!("Luma ", env!("CARGO_PKG_VERSION"), "\nA little light for your desktop.\n\nBuilt with Rust and native Windows APIs.\nLyrics: LRCLIB. Research credits: Rama.")).as_ptr(),wide("About Luma").as_ptr(),MB_OK);
             }
             104 => {
                 PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
@@ -2926,7 +2979,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                         return;
                     }
                     if a.lyrics {
-                        a.lyric_scroll = (a.lyric_scroll + if delta < 0 { 1 } else { -1 }).max(0);
+                        a.lyric_view.scroll(&a.media, delta < 0);
                         a.draw();
                     } else if a.page == 5 && a.expanded && a.clipboard.index.entries.len() > 3 {
                         a.clipboard.scroll = if delta < 0 {
@@ -3021,9 +3074,23 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                         || s.available != a.media.available
                         || s.duration != a.media.duration
                         || s.lyric_status != a.media.lyric_status
+                        || s.lyrics_synced != a.media.lyrics_synced
                         || s.lyrics.len() != a.media.lyrics.len();
-                    let seeked = s.position.abs_diff(a.media.position()) > 750;
-                    a.update_player(&s,ptr);
+                    // Only look up new songs while this panel is actually open. A
+                    // browser can publish the duration after the first track event.
+                    if a.lyrics && s.available && !a.open_anim.is_some_and(|m| m.closing)
+                        && (!a.media.available || a.media.title != s.title
+                            || a.media.source_artist != s.source_artist
+                            || (a.media.duration == 0 && s.duration > 0))
+                    {
+                        a.send(Command::Lyrics);
+                    }
+                    let delta = s.position().abs_diff(a.media.position());
+                    let seeked = delta > 750 || (!s.playing && delta > 0);
+                    if seeked && s.lyrics_synced {
+                        a.lyric_view.reopen();
+                    }
+                    a.update_player(&s, ptr);
                     let began = s.playing
                         && a.media.available
                         && (!a.media.playing || s.title != a.media.title);

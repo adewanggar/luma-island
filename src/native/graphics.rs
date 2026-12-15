@@ -173,6 +173,7 @@ pub struct Renderer {
     fonts: HashMap<(i32, bool), Gp>,
     family: Gp,
     format: Gp,
+    wrapped: Gp,
     images: HashMap<String, (Gp, *mut c_void)>,
     pub ox: f32,
     pub oy: f32,
@@ -226,6 +227,10 @@ impl Renderer {
         let mut format = null_mut();
         GdipCreateStringFormat(0x1800, 0, &mut format);
         GdipSetStringFormatTrimming(format, 3);
+        // Native wrapping keeps shaping and line breaks intact for non-Latin lyrics.
+        let mut wrapped = null_mut();
+        GdipCreateStringFormat(0x2000, 0, &mut wrapped);
+        GdipSetStringFormatTrimming(wrapped, 3);
         let mut out = Self {
             accent: crate::theme::DEFAULT,
             album_color: None,
@@ -245,6 +250,7 @@ impl Renderer {
             fonts: HashMap::new(),
             family,
             format,
+            wrapped,
             images: HashMap::new(),
             ox: 0.0,
             oy: 0.0,
@@ -478,18 +484,82 @@ impl Renderer {
         self.measured_title = Some((text.to_owned(), size, width));
         width
     }
+    unsafe fn font(&mut self, size: f32, bold: bool) -> Gp {
+        let key = ((size * 10.0) as i32, bold);
+        *self.fonts.entry(key).or_insert_with(|| {
+            let mut f = null_mut();
+            GdipCreateFont(self.family, size, if bold { 1 } else { 0 }, 2, &mut f);
+            f
+        })
+    }
+    pub unsafe fn wrapped_height(&mut self, text: &str, w: f32, max_h: f32, size: f32) -> f32 {
+        let font = self.font(size, true);
+        let utf: Vec<_> = text.encode_utf16().collect();
+        let rect = RectF {
+            x: 0.,
+            y: 0.,
+            w,
+            h: max_h,
+        };
+        let mut bounds = RectF {
+            x: 0.,
+            y: 0.,
+            w: 0.,
+            h: 0.,
+        };
+        GdipMeasureString(
+            self.g,
+            utf.as_ptr(),
+            utf.len() as i32,
+            font,
+            &rect,
+            self.wrapped,
+            &mut bounds,
+            null_mut(),
+            null_mut(),
+        );
+        bounds.h.clamp(size, max_h)
+    }
+    // Keep the line breaks fixed while the highlighted verse grows into place.
+    pub unsafe fn wrapped_text(
+        &mut self,
+        text: &str,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        size: f32,
+        scale: f32,
+        color: u32,
+    ) {
+        let font = self.font(size, true);
+        let utf: Vec<_> = text.encode_utf16().collect();
+        let b = self.brush(color);
+        let state = self.save();
+        GdipScaleWorldTransform(self.g, scale, scale, 0);
+        let rect = RectF {
+            x: (x + self.ox) / scale,
+            y: (y + self.oy) / scale,
+            w,
+            h,
+        };
+        GdipDrawString(
+            self.g,
+            utf.as_ptr(),
+            utf.len() as i32,
+            font,
+            &rect,
+            self.wrapped,
+            b,
+        );
+        self.restore(state);
+        GdipDeleteBrush(b);
+    }
     pub unsafe fn text_width(&mut self, text: &str, size: f32, bold: bool) -> f32 {
         if text.is_empty() {
             return 0.0;
         }
-        let font = *self
-            .fonts
-            .entry(((size * 10.0) as i32, bold))
-            .or_insert_with(|| {
-                let mut f = null_mut();
-                GdipCreateFont(self.family, size, if bold { 1 } else { 0 }, 2, &mut f);
-                f
-            });
+        let font = self.font(size, bold);
         let utf: Vec<u16> = text.encode_utf16().collect();
         let layout = RectF {
             x: 0.0,
@@ -543,12 +613,7 @@ impl Renderer {
         if text.is_empty() || color >> 24 == 0 || w <= 0. {
             return;
         }
-        let key = ((size * 10.0) as i32, bold);
-        let font = *self.fonts.entry(key).or_insert_with(|| {
-            let mut f = null_mut();
-            GdipCreateFont(self.family, size, if bold { 1 } else { 0 }, 2, &mut f);
-            f
-        });
+        let font = self.font(size, bold);
         let utf: Vec<u16> = text.encode_utf16().collect();
         let b = self.brush(color);
         let rect = RectF {
@@ -846,6 +911,7 @@ impl Drop for Renderer {
                 release(stream);
             }
             GdipDeleteStringFormat(self.format);
+            GdipDeleteStringFormat(self.wrapped);
             GdipDeleteFontFamily(self.family);
             GdipDeleteGraphics(self.g);
             GdipDisposeImage(self.bitmap);

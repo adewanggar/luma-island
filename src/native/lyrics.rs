@@ -99,7 +99,7 @@ impl Worker {
                         "{}|{}|{}",
                         key(&request.track.title),
                         key(&request.track.artist),
-                        request.track.duration / 5000
+                        request.track.duration / 1000
                     );
                     let result = if let Some((_, hit, _)) = cache.iter().find(|(k, _, at)| {
                         *k == cache_key && at.elapsed() < Duration::from_secs(1800)
@@ -265,9 +265,11 @@ fn title(text: &str) -> String {
             out.truncate(out.len() - suffix.len());
         }
     }
-    if let Some((base, suffix)) = out.rsplit_once(" | ") {
-        if promotion(suffix) {
-            out = base.to_owned();
+    for separator in [" | ", " - "] {
+        if let Some((base, suffix)) = out.rsplit_once(separator) {
+            if promotion(suffix) {
+                out = base.to_owned();
+            }
         }
     }
     tidy(&out)
@@ -379,6 +381,11 @@ fn version(text: &str) -> Vec<String> {
         "cover",
         "instrumental",
         "slowed",
+        "sped",
+        "spedup",
+        "reverb",
+        "extended",
+        "edit",
         "nightcore",
         "karaoke",
     ]
@@ -387,23 +394,45 @@ fn version(text: &str) -> Vec<String> {
     .map(|s| s.to_string())
     .collect()
 }
-fn score(record: &Record, track: &Track) -> Option<i32> {
+fn lead_artist(text: &str) -> String {
+    let name = text.to_lowercase();
+    let lead = [" feat.", " featuring ", " ft.", " x ", " & ", ",", " / "]
+        .iter()
+        .fold(name.as_str(), |s, sep| {
+            s.split_once(sep).map_or(s, |(a, _)| a)
+        });
+    key(lead)
+}
+
+fn video_margin(duration: u64) -> u64 {
+    (duration / 8).clamp(8_000, 30_000)
+}
+
+fn score(record: &Record, track: &Track, ids: &[Identity]) -> Option<(bool, u64)> {
+    let distance = (track.duration > 0 && record.duration > 0.0).then(|| {
+        track
+            .duration
+            .abs_diff((record.duration * 1000.0).round() as u64)
+    });
+    // A music video can have an intro/outro. Don't fit the timing of a short,
+    // extended or unrelated recording to the player by stretching every line.
+    if distance.is_some_and(|delta| delta > video_margin(track.duration)) {
+        return None;
+    }
     let record_title = title(if record.track_name.is_empty() {
         &record.name
     } else {
         &record.track_name
     });
-    identities(track)
-        .iter()
+    ids.iter()
         .filter_map(|identity| {
             let a = key(&identity.title);
             let b = key(&record_title);
             if a.is_empty() || version(&identity.title) != version(&record_title) {
                 return None;
             }
-            let title_score = if a == b {
-                200
-            } else {
+            let exact_title = a == b;
+            if !exact_title {
                 let aw: Vec<_> = identity
                     .title
                     .split(|c: char| !c.is_alphanumeric())
@@ -415,85 +444,138 @@ fn score(record: &Record, track: &Track) -> Option<i32> {
                     .filter(|s| !s.is_empty())
                     .map(str::to_lowercase)
                     .collect();
-                let common = aw.iter().filter(|w| bw.contains(w)).count();
-                if common == 0 || common as f64 / (aw.len().max(bw.len()).max(1) as f64) < 0.8 {
+                let common = aw
+                    .iter()
+                    .filter(|w| bw.contains(w))
+                    .count()
+                    .min(bw.iter().filter(|w| aw.contains(w)).count());
+                if common == 0 || common * 5 < aw.len().max(bw.len()) * 4 {
                     return None;
                 }
-                160
-            };
-            let a = key(&identity.artist);
-            let b = key(&record.artist_name);
-            let artist_score = if !a.is_empty() && a == b {
-                120
-            } else if a.len().min(b.len()) >= 4 && (a.contains(&b) || b.contains(&a)) {
-                90
-            } else {
-                0
-            };
-            let distance =
-                if track.duration > 0 && record.duration > 0.0 && record.duration.is_finite() {
-                    ((track.duration as f64 / 1000.0 - record.duration)
-                        .abs()
-                        .min(100.0)) as i32
-                } else {
-                    0
-                };
-            Some(title_score + artist_score - distance)
+            }
+            let a = lead_artist(&identity.artist);
+            let b = lead_artist(&artist(&record.artist_name));
+            let known_artist = !a.is_empty() && !b.is_empty();
+            if known_artist {
+                if a != b {
+                    return None;
+                }
+            } else if !exact_title || !distance.is_some_and(|d| d <= 2000) {
+                return None;
+            }
+            Some((known_artist && exact_title, distance.unwrap_or(u64::MAX)))
         })
         .max()
 }
+
+fn lines(record: &Record, duration: u64) -> Option<Found> {
+    let mut lines = parse_lrc(record.synced_lyrics.as_deref().unwrap_or(""));
+    // A single cue, repeated zero stamps, or a lone timed heading should never
+    // trap the user on one line. Musical rests don't count as distinct vocals.
+    let rest = |line: &Lyric| line.text.is_empty() || line.text == "♪";
+    let mut vocals = lines
+        .iter()
+        .filter(|line| !rest(line) && (duration == 0 || line.millis < duration));
+    let synced = vocals
+        .next()
+        .is_some_and(|first| vocals.any(|line| line.millis > first.millis));
+    if synced {
+        // A video with a shortened intro may need a negative manual offset.
+        // Preserve the final cues that can become reachable after alignment.
+        let end = duration.saturating_add(video_margin(duration));
+        lines.retain(|line| duration == 0 || line.millis < end);
+        // A timed blank releases the previous line during an instrumental.
+        // Keep the vocal if a blank shares its timestamp.
+        lines.dedup_by(|next, current| {
+            if next.millis != current.millis {
+                return false;
+            }
+            if rest(current) {
+                std::mem::swap(current, next);
+            }
+            rest(next)
+        });
+        for line in &mut lines {
+            if line.text.is_empty() {
+                line.text = "♪".into();
+            }
+        }
+    } else {
+        let plain = record.plain_lyrics.as_deref().unwrap_or("").trim();
+        if plain.is_empty() {
+            lines.retain(|line| !rest(line));
+            for line in &mut lines {
+                line.millis = 0;
+            }
+        } else {
+            lines = plain
+                .lines()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .take(2048)
+                .map(|text| Lyric {
+                    millis: 0,
+                    text: text.into(),
+                })
+                .collect();
+        }
+    }
+    (!lines.is_empty()).then_some(Found { lines, synced })
+}
+
 fn choose(body: &str, track: &Track) -> Result<Found, Failure> {
     if body.len() > 2 * 1024 * 1024 {
         return Err(Failure::InvalidResponse);
     }
     let records: Vec<Record> = serde_json::from_str(body).map_err(|_| Failure::InvalidResponse)?;
+    let ids = identities(track);
     records
         .iter()
         .enumerate()
         .filter_map(|(index, record)| {
-            let score = score(record, track)?;
-            let mut lines = record
-                .synced_lyrics
-                .as_deref()
-                .map(parse_lrc)
-                .unwrap_or_default();
-            lines.retain(|l| !l.text.is_empty());
-            let synced = !lines.is_empty();
-            if !synced {
-                lines = record
-                    .plain_lyrics
-                    .as_deref()
-                    .unwrap_or("")
-                    .lines()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .take(2048)
-                    .map(|text| Lyric {
-                        millis: 0,
-                        text: text.into(),
-                    })
-                    .collect();
-            }
-            if lines.is_empty() {
-                return None;
-            }
-            lines.truncate(2048);
-            Some((
-                score + if synced { 5 } else { 0 },
-                std::cmp::Reverse(index),
-                Found { lines, synced },
-            ))
+            let (exact, distance) = score(record, track, &ids)?;
+            let found = lines(record, track.duration)?;
+            let rank = (exact, found.synced, std::cmp::Reverse((distance, index)));
+            Some((rank, found))
         })
-        .max_by_key(|(score, index, _)| (*score, *index))
-        .map(|(_, _, found)| found)
+        .max_by_key(|(rank, _)| *rank)
+        .map(|(_, found)| found)
         .ok_or(Failure::NotFound)
 }
 
-fn lookup(track: &Track, current: &AtomicU64, generation: u64) -> Result<Found, Failure> {
-    let queries = queries(track);
-    if queries.is_empty() || track.title.len() > 1000 || track.artist.len() > 1000 {
+// The first search may contain only a transcript. Keep it as a fallback
+// while trying the remaining YouTube identities for a timed match.
+fn search(
+    track: &Track,
+    mut fetch: impl FnMut(usize, &str) -> Result<String, Failure>,
+) -> Result<Found, Failure> {
+    if track.title.len() > 1000 || track.artist.len() > 1000 {
         return Err(Failure::Metadata);
     }
+    let queries = queries(track);
+    if queries.is_empty() {
+        return Err(Failure::Metadata);
+    }
+    let mut fallback = None;
+    for (index, query) in queries.iter().enumerate() {
+        match fetch(index, query).and_then(|body| choose(&body, track)) {
+            Ok(found) if found.synced => return Ok(found),
+            Ok(found) => {
+                fallback.get_or_insert(found);
+            }
+            Err(Failure::NotFound) => {}
+            Err(Failure::Network | Failure::Timeout | Failure::InvalidResponse)
+                if fallback.is_some() =>
+            {
+                break
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    fallback.ok_or(Failure::NotFound)
+}
+
+fn lookup(track: &Track, current: &AtomicU64, generation: u64) -> Result<Found, Failure> {
     let client = HttpClient::new().map_err(|_| Failure::Network)?;
     let agent = format!(
         "Luma/{} (https://github.com/adewanggar/luma-island)",
@@ -521,7 +603,7 @@ fn lookup(track: &Track, current: &AtomicU64, generation: u64) -> Result<Found, 
             operation.GetResults().map_err(|_| Failure::Network)?
         }};
     }
-    for (i, query) in queries.iter().enumerate() {
+    search(track, |i, query| {
         if i > 0 {
             thread::sleep(Duration::from_millis(250));
         }
@@ -550,14 +632,8 @@ fn lookup(track: &Track, current: &AtomicU64, generation: u64) -> Result<Found, 
             return Err(Failure::Network);
         }
         let content = response.Content().map_err(|_| Failure::Network)?;
-        let body = wait!(content.ReadAsStringAsync()).to_string();
-        match choose(&body, track) {
-            Ok(found) => return Ok(found),
-            Err(Failure::NotFound) => {}
-            Err(error) => return Err(error),
-        }
-    }
-    Err(Failure::NotFound)
+        Ok(wait!(content.ReadAsStringAsync()).to_string())
+    })
 }
 
 pub fn live_check() -> Result<Vec<String>, String> {
@@ -593,9 +669,9 @@ mod tests {
     }
     fn body() -> String {
         serde_json::json!([
-            {"trackName":"MMG (My Mine Gueh)","name":"MMG (My Mine Gueh)","artistName":"Naykilla","duration":78,"syncedLyrics":"[00:00.00]Short fixture"},
-            {"trackName":"MMG (My Mine Gueh)","name":"MMG (My Mine Gueh)","artistName":"Naykilla","duration":193,"syncedLyrics":"[00:03.00]Matching fixture"},
-            {"trackName":"MMG (My Mine Gueh) (live)","artistName":"Naykilla","duration":193,"syncedLyrics":"[00:00.00]Live fixture"}
+            {"trackName":"MMG (My Mine Gueh)","name":"MMG (My Mine Gueh)","artistName":"Naykilla","duration":78,"syncedLyrics":"[00:00.00]Short fixture\n[00:04]Second"},
+            {"trackName":"MMG (My Mine Gueh)","name":"MMG (My Mine Gueh)","artistName":"Naykilla","duration":193,"syncedLyrics":"[00:03.00]Matching fixture\n[00:06]Second"},
+            {"trackName":"MMG (My Mine Gueh) (live)","artistName":"Naykilla","duration":193,"syncedLyrics":"[00:00.00]Live fixture\n[00:04]Second"}
         ]).to_string()
     }
     #[test]
@@ -646,6 +722,79 @@ mod tests {
             Err(Failure::InvalidResponse)
         ));
         assert!(matches!(choose("[]", &track), Err(Failure::NotFound)));
+    }
+    #[test]
+    fn prefers_timed_match_even_with_a_video_intro_and_second_query() {
+        let plain = r#"{"trackName":"MMG (My Mine Gueh)","artistName":"Naykilla","duration":193,"plainLyrics":"Transcript"}"#;
+        let timed = r#"{"trackName":"MMG (My Mine Gueh)","artistName":"Naykilla","duration":185,"syncedLyrics":"[00:01]Start\n[00:05]Next"}"#;
+        let found = choose(&format!("[{plain},{timed}]"), &mmg()).unwrap();
+        assert!(found.synced);
+        let found = search(&mmg(), |i, _| match i {
+            0 => Ok(format!("[{plain}]")),
+            1 => Ok(format!("[{timed}]")),
+            _ => panic!("should stop after a timed match"),
+        })
+        .unwrap();
+        assert_eq!(found.lines[1].millis, 5000);
+        let found = search(&mmg(), |i, _| match i {
+            0 => Ok(format!("[{plain}]")),
+            _ => Err(Failure::Timeout),
+        })
+        .unwrap();
+        assert!(!found.synced);
+        assert_eq!(found.lines[0].text, "Transcript");
+    }
+    #[test]
+    fn repeated_zero_or_unreachable_times_are_readable_without_seek() {
+        for lrc in [
+            "[00:00]A\n[00:00]B\n[02:10]",
+            "[00:10]A\n[04:00]B",
+            "[00:00]Heading",
+        ] {
+            let record = Record {
+                synced_lyrics: Some(lrc.into()),
+                plain_lyrics: Some("First\nSecond".into()),
+                ..Default::default()
+            };
+            let found = lines(&record, 193000).unwrap();
+            assert!(!found.synced);
+            assert_eq!(found.lines[1].text, "Second");
+        }
+    }
+    #[test]
+    fn picks_the_nearest_timed_version_and_preserves_the_tail_for_alignment() {
+        let data = serde_json::json!([
+            {"trackName":"MMG (My Mine Gueh)", "artistName":"Naykilla", "duration":210, "syncedLyrics":"[00:05]Wrong\n[00:07]Edition"},
+            {"trackName":"MMG (My Mine Gueh)", "artistName":"Naykilla", "duration":197, "syncedLyrics":"[00:05]First\n[00:07]Second\n[03:14]Last"}
+        ]);
+        let found = choose(&data.to_string(), &mmg()).unwrap();
+        assert!(found.synced);
+        assert_eq!(found.lines[2].millis, 194000);
+    }
+    #[test]
+    fn timed_breaks_release_the_previous_line_but_never_hide_a_vocal() {
+        let record = Record {
+            synced_lyrics: Some("[00:02]Start\n[00:07]\n[00:10]\n[00:10]Next\n[00:10]".into()),
+            ..Default::default()
+        };
+        let found = lines(&record, 193000).unwrap();
+        assert!(found.synced);
+        assert_eq!(found.lines.len(), 3);
+        assert_eq!(found.lines[1].text, "♪");
+        assert_eq!(found.lines[1].millis, 7000);
+        assert_eq!(found.lines[2].text, "Next");
+    }
+    #[test]
+    fn rejects_similar_artists_versions_and_unrelated_durations() {
+        let data = serde_json::json!([
+            {"trackName":"MMG (My Mine Gueh)", "artistName":"NaykillaFan", "duration":193, "plainLyrics":"Fan"},
+            {"trackName":"MMG (My Mine Gueh) (Sped Up)", "artistName":"Naykilla", "duration":193, "plainLyrics":"Fast"},
+            {"trackName":"MMG (My Mine Gueh)", "artistName":"Naykilla", "duration":44, "plainLyrics":"Clip"}
+        ]);
+        assert!(matches!(
+            choose(&data.to_string(), &mmg()),
+            Err(Failure::NotFound)
+        ));
     }
     #[test]
     fn worker_discards_previous_song_and_caches_success() {
